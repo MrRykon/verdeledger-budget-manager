@@ -1,5 +1,7 @@
 # VerdeLedger — Personal Finance & Budget Manager
 
+> **Live Website:** [Open VerdeLedger →](https://mrrykon.github.io/verdeledger-budget-manager/)
+
 A clean, private, browser-based personal finance app with an interactive **Budget Sheet** (Today vs. Planned + 4-week Daily Pay Trackers), **Money Log** (Entries, Monthly Limits, Regular Bills), **Goals & Debts** (Savings Goals, Debt Payoff Planner, Balances), **Charts**, and **Paycheck Clearing Dates** (Received Date vs. Money Available Date).
 
 All personal data starts blank with **zero demo data** and auto-saves locally per user profile in `localStorage`.
