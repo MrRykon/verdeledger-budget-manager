@@ -1,22 +1,43 @@
-import { useState, type FormEvent } from 'react';
-import { ChevronDown, ChevronUp, Lock, Moon, Sun, UserPlus, Wallet } from 'lucide-react';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  KeyRound,
+  Lock,
+  LogIn,
+  Moon,
+  Smartphone,
+  Sun,
+  Upload,
+  UserPlus,
+  Wallet,
+} from 'lucide-react';
 import { normalizeUsername, useAuth } from '../store/AuthContext';
+import {
+  decodeAccountTransferCode,
+  type AccountTransferBundle,
+} from '../utils/accountTransfer';
 import { Badge } from './Badge';
 
 interface AuthGateProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
+  initialNotice?: string;
 }
 
 const CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY'];
 
-export function AuthGate({ theme, onToggleTheme }: AuthGateProps) {
-  const { profiles, createProfile, signIn } = useAuth();
+export function AuthGate({
+  theme,
+  onToggleTheme,
+  initialNotice = '',
+}: AuthGateProps) {
+  const { profiles, createProfile, signIn, importAccountBundle } = useAuth();
   const [mode, setMode] = useState<'create' | 'signin'>(
     profiles.length > 0 ? 'signin' : 'create'
   );
 
-  // Create profile state (3 simple required/primary fields + optional drawer)
+  // Create profile state (3 simple primary fields + optional drawer)
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
   const [currency, setCurrency] = useState('USD');
@@ -24,11 +45,23 @@ export function AuthGate({ theme, onToggleTheme }: AuthGateProps) {
   const [email, setEmail] = useState('');
   const [monthlyIncomeTarget, setMonthlyIncomeTarget] = useState('');
   const [pin, setPin] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initialNotice);
 
-  // Sign-in state
+  // Local profile quick sign-in & manual Username + PIN form
   const [selectedUsername, setSelectedUsername] = useState<string | null>(null);
-  const [signInPin, setSignInPin] = useState('');
+  const [selectedPin, setSelectedPin] = useState('');
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPin, setLoginPin] = useState('');
+  const [loginInfo, setLoginInfo] = useState('');
+
+  // Cross-device transfer state (Sync Code / Phone Link / Account JSON File)
+  const [transferInput, setTransferInput] = useState('');
+  const [transferBusy, setTransferBusy] = useState(false);
+  const [transferError, setTransferError] = useState('');
+  const [pendingTransferBundle, setPendingTransferBundle] =
+    useState<AccountTransferBundle | null>(null);
+  const [transferPin, setTransferPin] = useState('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const normalizedPreview = normalizeUsername(username);
 
@@ -61,22 +94,102 @@ export function AuthGate({ theme, onToggleTheme }: AuthGateProps) {
 
   const handleProfileClick = (targetUsername: string, hasPin: boolean) => {
     setError('');
+    setLoginInfo('');
     if (!hasPin) {
       const res = signIn(targetUsername);
       if (!res.ok) setError(res.error);
       return;
     }
     setSelectedUsername(targetUsername);
-    setSignInPin('');
+    setSelectedPin('');
   };
 
-  const handlePinSignIn = (e: FormEvent) => {
+  const handleSelectedPinSignIn = (e: FormEvent) => {
     e.preventDefault();
     if (!selectedUsername) return;
     setError('');
-    const res = signIn(selectedUsername, signInPin);
+    const res = signIn(selectedUsername, selectedPin);
     if (!res.ok) {
       setError(res.error);
+    }
+  };
+
+  const handleManualLogIn = (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoginInfo('');
+    const normalized = normalizeUsername(loginUsername);
+    if (!normalized) {
+      setError('Please enter your username.');
+      return;
+    }
+
+    const existsLocally = profiles.some((p) => p.username === normalized);
+    if (!existsLocally) {
+      setLoginInfo(
+        `We couldn't find "@${normalized}" on this device yet. Your budget stays private on the device where you made it — use "Log In from Your PC / Another Device" below to bring your account here.`
+      );
+      return;
+    }
+
+    const res = signIn(normalized, loginPin);
+    if (!res.ok) {
+      setError(res.error);
+    }
+  };
+
+  const processTransferPayload = async (rawPayload: string) => {
+    setTransferError('');
+    setTransferBusy(true);
+    try {
+      const decoded = await decodeAccountTransferCode(rawPayload);
+      if (!decoded.ok) {
+        setTransferError(decoded.error);
+        return;
+      }
+
+      const imported = importAccountBundle(decoded.bundle);
+      if (!imported.ok) {
+        if (imported.requiresPin) {
+          setPendingTransferBundle(decoded.bundle);
+          setTransferPin('');
+        } else {
+          setTransferError(imported.error);
+        }
+      }
+    } finally {
+      setTransferBusy(false);
+    }
+  };
+
+  const handleTransferSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!transferInput.trim()) {
+      setTransferError('Paste a Sync Code (VL1:...) or Phone Login Link first.');
+      return;
+    }
+    await processTransferPayload(transferInput);
+  };
+
+  const handleTransferFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      await processTransferPayload(text);
+    } catch {
+      setTransferError('Could not read that account file.');
+    }
+  };
+
+  const handleUnlockTransferBundle = (e: FormEvent) => {
+    e.preventDefault();
+    if (!pendingTransferBundle) return;
+    setTransferError('');
+    const res = importAccountBundle(pendingTransferBundle, transferPin);
+    if (!res.ok) {
+      setTransferError(res.error);
     }
   };
 
@@ -108,118 +221,314 @@ export function AuthGate({ theme, onToggleTheme }: AuthGateProps) {
           </button>
         </div>
 
-        {profiles.length > 0 && (
-          <div className="auth-tabs" role="tablist" aria-label="Account access">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'signin'}
-              className={`auth-tab-btn ${mode === 'signin' ? 'active' : ''}`}
-              onClick={() => {
-                setMode('signin');
-                setError('');
-              }}
-            >
-              Sign In ({profiles.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'create'}
-              className={`auth-tab-btn ${mode === 'create' ? 'active' : ''}`}
-              onClick={() => {
-                setMode('create');
-                setSelectedUsername(null);
-                setError('');
-              }}
-            >
-              Create New Account
-            </button>
-          </div>
-        )}
+        {/* Always show both Log In and Create Account tabs on every device */}
+        <div className="auth-tabs" role="tablist" aria-label="Account access">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'signin'}
+            className={`auth-tab-btn ${mode === 'signin' ? 'active' : ''}`}
+            onClick={() => {
+              setMode('signin');
+              setError('');
+              setLoginInfo('');
+              setTransferError('');
+            }}
+          >
+            Log In{profiles.length > 0 ? ` (${profiles.length})` : ''}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'create'}
+            className={`auth-tab-btn ${mode === 'create' ? 'active' : ''}`}
+            onClick={() => {
+              setMode('create');
+              setSelectedUsername(null);
+              setError('');
+              setLoginInfo('');
+              setTransferError('');
+            }}
+          >
+            Create Account
+          </button>
+        </div>
 
-        {mode === 'signin' && profiles.length > 0 ? (
+        {mode === 'signin' ? (
           <div className="form-grid">
-            <div>
-              <h2 style={{ fontSize: 18, fontWeight: 700 }}>Welcome back</h2>
-              <p style={{ fontSize: 14, color: 'var(--text-muted)', marginTop: 2 }}>
-                Click your name below to open your budget.
-              </p>
-            </div>
-
-            <div className="auth-profile-list">
-              {profiles.map((profile) => {
-                const initial = (profile.displayName || profile.username)
-                  .charAt(0)
-                  .toUpperCase();
-                return (
-                  <button
-                    key={profile.username}
-                    type="button"
-                    className="auth-profile-btn"
-                    onClick={() =>
-                      handleProfileClick(profile.username, Boolean(profile.pinHash))
-                    }
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                      <span
-                        className="user-avatar"
-                        style={{
-                          backgroundColor: profile.avatarColor || 'var(--primary)',
-                        }}
-                      >
-                        {initial}
-                      </span>
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: 15 }}>
-                          {profile.displayName}
-                        </div>
-                        <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-                          @{profile.username} &middot; {profile.currency}
-                        </div>
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      {profile.pinHash && (
-                        <Badge tone="neutral">
-                          <Lock size={11} />
-                          PIN
-                        </Badge>
-                      )}
-                      <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--primary)' }}>
-                        Open
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {selectedUsername && (
-              <form className="feature-form-card" onSubmit={handlePinSignIn}>
-                <label className="field-label" htmlFor="auth-signin-pin">
-                  Enter PIN for @{selectedUsername}
-                </label>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input
-                    id="auth-signin-pin"
-                    type="password"
-                    inputMode="numeric"
-                    placeholder="4-8 digit PIN"
-                    className="input"
-                    value={signInPin}
-                    onChange={(e) => setSignInPin(e.target.value)}
-                    autoFocus
-                    required
-                  />
-                  <button type="submit" className="btn btn-primary">
-                    Unlock
-                  </button>
+            {profiles.length > 0 && (
+              <>
+                <div>
+                  <h2 style={{ fontSize: 18, fontWeight: 700 }}>
+                    Saved on This Device
+                  </h2>
+                  <p style={{ fontSize: 14, color: 'var(--text-muted)', marginTop: 2 }}>
+                    Click your name below to open your budget.
+                  </p>
                 </div>
-              </form>
+
+                <div className="auth-profile-list">
+                  {profiles.map((profile) => {
+                    const initial = (profile.displayName || profile.username)
+                      .charAt(0)
+                      .toUpperCase();
+                    return (
+                      <button
+                        key={profile.username}
+                        type="button"
+                        className="auth-profile-btn"
+                        onClick={() =>
+                          handleProfileClick(
+                            profile.username,
+                            Boolean(profile.pinHash)
+                          )
+                        }
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                          <span
+                            className="user-avatar"
+                            style={{
+                              backgroundColor: profile.avatarColor || 'var(--primary)',
+                            }}
+                          >
+                            {initial}
+                          </span>
+                          <div>
+                            <div style={{ fontWeight: 700, fontSize: 15 }}>
+                              {profile.displayName}
+                            </div>
+                            <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                              @{profile.username} &middot; {profile.currency}
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          {profile.pinHash && (
+                            <Badge tone="neutral">
+                              <Lock size={11} />
+                              PIN
+                            </Badge>
+                          )}
+                          <span
+                            style={{
+                              fontSize: 13,
+                              fontWeight: 600,
+                              color: 'var(--primary)',
+                            }}
+                          >
+                            Open
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {selectedUsername && (
+                  <form
+                    className="feature-form-card"
+                    onSubmit={handleSelectedPinSignIn}
+                  >
+                    <label className="field-label" htmlFor="auth-signin-pin">
+                      Enter PIN for @{selectedUsername}
+                    </label>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        id="auth-signin-pin"
+                        type="password"
+                        inputMode="numeric"
+                        placeholder="4-8 digit PIN"
+                        className="input"
+                        value={selectedPin}
+                        onChange={(e) => setSelectedPin(e.target.value)}
+                        autoFocus
+                        required
+                      />
+                      <button type="submit" className="btn btn-primary">
+                        Unlock
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="auth-divider">or log in with username</div>
+              </>
             )}
 
-            {error && <p className="form-error">{error}</p>}
+            <form className="form-grid" onSubmit={handleManualLogIn}>
+              {profiles.length === 0 && (
+                <div>
+                  <h2 style={{ fontSize: 18, fontWeight: 700 }}>
+                    Log In to Your Account
+                  </h2>
+                  <p style={{ fontSize: 14, color: 'var(--text-muted)', marginTop: 2 }}>
+                    Enter your username, or load your account directly from your PC below.
+                  </p>
+                </div>
+              )}
+
+              <div className="form-row-2">
+                <div>
+                  <label className="field-label" htmlFor="auth-login-username">
+                    Username
+                  </label>
+                  <input
+                    id="auth-login-username"
+                    type="text"
+                    className="input"
+                    placeholder="e.g., alex"
+                    value={loginUsername}
+                    onChange={(e) => setLoginUsername(e.target.value)}
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="field-label" htmlFor="auth-login-pin">
+                    PIN (if set)
+                  </label>
+                  <input
+                    id="auth-login-pin"
+                    type="password"
+                    inputMode="numeric"
+                    className="input"
+                    placeholder="Leave blank if none"
+                    value={loginPin}
+                    onChange={(e) => setLoginPin(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <button type="submit" className="btn btn-secondary">
+                <LogIn size={16} />
+                <span>Log In</span>
+              </button>
+
+              {loginInfo && <p className="form-notice">{loginInfo}</p>}
+              {error && <p className="form-error">{error}</p>}
+            </form>
+
+            {/* Cross-device PC-to-Phone / Backup Login */}
+            <div className="auth-transfer-box">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Smartphone
+                  size={17}
+                  style={{ color: 'var(--primary)', flexShrink: 0 }}
+                />
+                <strong style={{ fontSize: 14 }}>
+                  Log In from Your PC / Another Device
+                </strong>
+              </div>
+              <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                On your PC, open <strong>My Profile</strong> to scan your Phone QR Code, or paste your Sync Code / Login Link or upload an Account File here.
+              </p>
+
+              {pendingTransferBundle ? (
+                <form className="form-grid" onSubmit={handleUnlockTransferBundle}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      fontSize: 13,
+                      fontWeight: 600,
+                    }}
+                  >
+                    <KeyRound size={15} style={{ color: 'var(--primary)' }} />
+                    <span>
+                      Enter PIN to Unlock @{pendingTransferBundle.profile.username}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input
+                      id="auth-transfer-unlock-pin"
+                      type="password"
+                      inputMode="numeric"
+                      className="input"
+                      placeholder="4-8 digit PIN"
+                      value={transferPin}
+                      onChange={(e) => setTransferPin(e.target.value)}
+                      autoFocus
+                      required
+                    />
+                    <button type="submit" className="btn btn-primary">
+                      Unlock &amp; Log In
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ justifySelf: 'start' }}
+                    onClick={() => {
+                      setPendingTransferBundle(null);
+                      setTransferError('');
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </form>
+              ) : (
+                <>
+                  <form className="form-grid" onSubmit={handleTransferSubmit}>
+                    <div>
+                      <label
+                        className="field-label"
+                        htmlFor="auth-transfer-input"
+                      >
+                        Sync Code (VL1:...) or Phone Login Link
+                      </label>
+                      <input
+                        id="auth-transfer-input"
+                        type="text"
+                        className="input"
+                        placeholder="Paste VL1:... code or https://...#transfer=..."
+                        value={transferInput}
+                        onChange={(e) => setTransferInput(e.target.value)}
+                      />
+                    </div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <button
+                        type="submit"
+                        className="btn btn-primary"
+                        disabled={transferBusy}
+                        style={{ flex: 1 }}
+                      >
+                        <span>
+                          {transferBusy
+                            ? 'Loading Account...'
+                            : 'Log In & Load My Data'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={transferBusy}
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        <Upload size={15} />
+                        <span>Upload Account File (.json)</span>
+                      </button>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept=".json,application/json"
+                        className="sr-only"
+                        onChange={handleTransferFileChange}
+                        aria-label="Upload Account File"
+                      />
+                    </div>
+                  </form>
+                </>
+              )}
+
+              {transferError && <p className="form-error">{transferError}</p>}
+            </div>
           </div>
         ) : (
           <form className="form-grid" onSubmit={handleCreate}>
@@ -372,7 +681,7 @@ export function AuthGate({ theme, onToggleTheme }: AuthGateProps) {
         )}
 
         <p style={{ fontSize: 12, color: 'var(--text-muted)', textAlign: 'center' }}>
-          Everything stays private on this device. No sign-up fees, no fake sample numbers.
+          Everything stays private on your device. Use My Profile anytime to move your account to your phone.
         </p>
       </div>
     </div>

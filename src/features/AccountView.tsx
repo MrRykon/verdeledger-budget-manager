@@ -1,13 +1,17 @@
 import React, { useContext, useEffect, useRef, useState } from 'react';
+import QRCode from 'qrcode';
 import {
   Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   Download,
+  Link2,
   LogOut,
   Plus,
   Save,
   Shield,
+  Smartphone,
   Tag,
   Trash2,
   Upload,
@@ -22,6 +26,12 @@ import type {
   RiskTolerance,
   TransactionType,
 } from '../types/finance';
+import {
+  type AccountTransferBundle,
+  MAX_QR_URL_LENGTH,
+  buildPhoneTransferUrl,
+  encodeAccountTransferCode,
+} from '../utils/accountTransfer';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../utils/finance';
 import { getTodayISO } from '../utils/format';
 
@@ -32,6 +42,7 @@ export const AccountView: React.FC = () => {
   const activeUser = auth?.activeUser ?? null;
 
   const {
+    state,
     customExpenseCategories,
     customIncomeCategories,
     currency,
@@ -96,7 +107,99 @@ export const AccountView: React.FC = () => {
     text: string;
   } | null>(null);
 
+  const [syncCode, setSyncCode] = useState('');
+  const [transferUrl, setTransferUrl] = useState('');
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [qrTooLarge, setQrTooLarge] = useState(false);
+  const [qrError, setQrError] = useState(false);
+  const [transferCopiedLabel, setTransferCopiedLabel] = useState('');
+
   const backupInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!activeUser) {
+      setSyncCode('');
+      setTransferUrl('');
+      setQrDataUrl('');
+      setQrTooLarge(false);
+      return;
+    }
+
+    let cancelled = false;
+    const generate = async () => {
+      try {
+        const code = await encodeAccountTransferCode(activeUser, state);
+        const url = buildPhoneTransferUrl(code);
+        if (cancelled) return;
+        setSyncCode(code);
+        setTransferUrl(url);
+
+        if (url.length > MAX_QR_URL_LENGTH) {
+          setQrTooLarge(true);
+          setQrError(false);
+          setQrDataUrl('');
+        } else {
+          setQrTooLarge(false);
+          setQrError(false);
+          const dataUrl = await QRCode.toDataURL(url, {
+            width: 196,
+            margin: 2,
+          });
+          if (!cancelled) {
+            setQrDataUrl(dataUrl);
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          setQrDataUrl('');
+          setQrError(true);
+        }
+      }
+    };
+
+    void generate();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeUser, state]);
+
+  const copyTransferText = async (text: string, label: string) => {
+    if (!text) return;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+      }
+      setTransferCopiedLabel(label);
+      setFeedback({ kind: 'notice', text: `Copied! (${label})` });
+    } catch {
+      setTransferCopiedLabel(label);
+      setFeedback({ kind: 'notice', text: `${label} ready to share.` });
+    }
+  };
+
+  const handleDownloadAccountFile = () => {
+    if (!activeUser) return;
+    const bundle: AccountTransferBundle = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      profile: activeUser,
+      data: state,
+    };
+    const json = JSON.stringify(bundle, null, 2);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `verdeledger-account-${activeUser.username}-${getTodayISO()}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    setFeedback({
+      kind: 'notice',
+      text: `Downloaded account file for @${activeUser.username}.`,
+    });
+  };
 
   useEffect(() => {
     if (!activeUser) return;
@@ -341,6 +444,90 @@ export const AccountView: React.FC = () => {
             ) : (
               <span className="badge badge-neutral">No PIN Lock</span>
             )}
+          </div>
+        </div>
+      )}
+
+      {activeUser && (
+        <div className="card transfer-card">
+          <div className="section-heading" style={{ marginBottom: 4 }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <Smartphone size={18} />
+              Log In on Your Phone / Another Device
+            </span>
+            {transferCopiedLabel && (
+              <span className="badge badge-success">Copied!</span>
+            )}
+          </div>
+          <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+            Your data stays private on this device. Use any option below to open
+            this exact account and all your numbers on your phone.
+          </p>
+
+          <div className="transfer-grid">
+            <div className="transfer-qr-box">
+              {qrTooLarge ? (
+                <div className="transfer-qr-fallback">
+                  Your account has lots of entries, so the QR code is too large
+                  to scan. Use <strong>Copy Phone Login Link</strong>,{' '}
+                  <strong>Copy Sync Code</strong>, or{' '}
+                  <strong>Download Account File (.json)</strong> instead.
+                </div>
+              ) : qrError ? (
+                <div className="transfer-qr-fallback">
+                  Could not render the QR image here. Use{' '}
+                  <strong>Copy Phone Login Link</strong>,{' '}
+                  <strong>Copy Sync Code</strong>, or{' '}
+                  <strong>Download Account File (.json)</strong> instead.
+                </div>
+              ) : qrDataUrl ? (
+                <>
+                  <img
+                    src={qrDataUrl}
+                    alt={`QR code to log into @${activeUser.username} on your phone`}
+                    className="transfer-qr-img"
+                  />
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    Scan with your phone camera
+                  </span>
+                </>
+              ) : (
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  Generating QR code...
+                </span>
+              )}
+            </div>
+
+            <div className="transfer-actions-col">
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={!transferUrl}
+                onClick={() =>
+                  void copyTransferText(transferUrl, 'Phone Login Link')
+                }
+              >
+                <Link2 size={16} />
+                Copy Phone Login Link
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={!syncCode}
+                onClick={() => void copyTransferText(syncCode, 'Sync Code')}
+              >
+                <Copy size={16} />
+                Copy Sync Code
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleDownloadAccountFile}
+              >
+                <Download size={16} />
+                Download Account File (.json)
+              </button>
+            </div>
           </div>
         </div>
       )}

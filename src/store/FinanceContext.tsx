@@ -839,6 +839,7 @@ export const FinanceProvider: React.FC<{
   const auth = useContext(AuthContext);
   const effectiveUsername = username ?? auth?.activeUser?.username ?? 'default';
   const fallbackCurrency = auth?.activeUser?.currency ?? 'USD';
+  const authDataRevision = auth?.dataRevision ?? 0;
   const storageKey = getUserDataStorageKey(effectiveUsername);
 
   const [storeState, rawDispatch] = useReducer(
@@ -853,6 +854,7 @@ export const FinanceProvider: React.FC<{
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getMonthKey());
 
+  const lastRevisionRef = useRef<number>(authDataRevision);
   const latestStateRef = useRef<InternalStoreState>(storeState);
   if (latestStateRef.current.ownerKey === storeState.ownerKey) {
     latestStateRef.current = storeState;
@@ -872,7 +874,11 @@ export const FinanceProvider: React.FC<{
   );
 
   useEffect(() => {
-    if (storeState.ownerKey !== storageKey) {
+    if (
+      storeState.ownerKey !== storageKey ||
+      authDataRevision !== lastRevisionRef.current
+    ) {
+      lastRevisionRef.current = authDataRevision;
       const loaded = loadStateForKey(storageKey, fallbackCurrency);
       const next: InternalStoreState = { ownerKey: storageKey, data: loaded };
       latestStateRef.current = next;
@@ -881,7 +887,7 @@ export const FinanceProvider: React.FC<{
         payload: { ownerKey: storageKey, data: loaded },
       });
     }
-  }, [storageKey, storeState.ownerKey, fallbackCurrency]);
+  }, [storageKey, storeState.ownerKey, fallbackCurrency, authDataRevision]);
 
   useEffect(() => {
     if (storeState.ownerKey !== storageKey) return;
@@ -1691,7 +1697,11 @@ export const FinanceProvider: React.FC<{
         }
         const obj = parsed as Record<string, unknown>;
         const candidateState =
-          obj.state && typeof obj.state === 'object' ? obj.state : obj;
+          obj.state && typeof obj.state === 'object'
+            ? obj.state
+            : obj.data && typeof obj.data === 'object'
+            ? obj.data
+            : obj;
         const normalized = normalizeLoadedState(
           candidateState,
           latestStateRef.current.data.currency

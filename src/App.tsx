@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { KeyRound, Wallet } from 'lucide-react';
 import type { AlertNavigationTarget } from './components/AlertsPopover';
 import { AuthGate } from './components/AuthGate';
 import { CommandPalette } from './components/CommandPalette';
@@ -15,6 +16,11 @@ import { Dashboard } from './pages/Dashboard';
 import { AuthProvider, useAuth } from './store/AuthContext';
 import { FinanceProvider, useFinance } from './store/FinanceContext';
 import type { ActiveTab, NewTransactionInput } from './types/finance';
+import {
+  decodeAccountTransferCode,
+  extractTransferCodeFromHash,
+  type AccountTransferBundle,
+} from './utils/accountTransfer';
 import {
   calculateUnifiedBudgetProgress,
   calculateUnifiedMonthSummary,
@@ -46,7 +52,7 @@ const TAB_META: Record<ActiveTab, { title: string; subtitle: string }> = {
   },
   account: {
     title: 'My Profile',
-    subtitle: 'Your personal details, categories, backups, and settings',
+    subtitle: 'Your personal details, cross-device login, categories & backups',
   },
 };
 
@@ -64,9 +70,16 @@ function getInitialTheme(): 'light' | 'dark' {
 interface AppShellProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
+  welcomeNotice: string | null;
+  onConsumeWelcomeNotice: () => void;
 }
 
-function AppShell({ theme, onToggleTheme }: AppShellProps) {
+function AppShell({
+  theme,
+  onToggleTheme,
+  welcomeNotice,
+  onConsumeWelcomeNotice,
+}: AppShellProps) {
   const { activeUser, lastSavedAt: authLastSavedAt } = useAuth();
   const {
     state,
@@ -108,6 +121,12 @@ function AppShell({ theme, onToggleTheme }: AppShellProps) {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3500);
   };
+
+  useEffect(() => {
+    if (!welcomeNotice) return;
+    pushToast(welcomeNotice, 'success');
+    onConsumeWelcomeNotice();
+  }, [welcomeNotice, onConsumeWelcomeNotice]);
 
   const dismissToast = (id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -216,16 +235,151 @@ function AppShell({ theme, onToggleTheme }: AppShellProps) {
   );
 }
 
-function AppEntry({ theme, onToggleTheme }: AppShellProps) {
-  const { activeUser, isAuthenticated } = useAuth();
+interface AppEntryProps {
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
+}
+
+function AppEntry({ theme, onToggleTheme }: AppEntryProps) {
+  const { activeUser, isAuthenticated, importAccountBundle } = useAuth();
+  const [pendingHashBundle, setPendingHashBundle] =
+    useState<AccountTransferBundle | null>(null);
+  const [hashPin, setHashPin] = useState('');
+  const [hashError, setHashError] = useState('');
+  const [welcomeNotice, setWelcomeNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const code = extractTransferCodeFromHash(window.location.hash);
+    if (!code) return;
+
+    // Immediately clean transfer payload from URL bar
+    window.history.replaceState(
+      null,
+      '',
+      window.location.pathname + window.location.search
+    );
+
+    let cancelled = false;
+    void (async () => {
+      const decoded = await decodeAccountTransferCode(code);
+      if (cancelled) return;
+      if (!decoded.ok) {
+        setHashError(decoded.error);
+        return;
+      }
+
+      const imported = importAccountBundle(decoded.bundle);
+      if (imported.ok) {
+        setWelcomeNotice(
+          `Loaded @${imported.profile.username} from another device`
+        );
+      } else if (imported.requiresPin) {
+        setPendingHashBundle(decoded.bundle);
+        setHashPin('');
+        setHashError('');
+      } else {
+        setHashError(imported.error);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [importAccountBundle]);
+
+  const handleUnlockHashBundle = (e: FormEvent) => {
+    e.preventDefault();
+    if (!pendingHashBundle) return;
+    setHashError('');
+    const res = importAccountBundle(pendingHashBundle, hashPin);
+    if (res.ok) {
+      setWelcomeNotice(`Loaded @${res.profile.username} from another device`);
+      setPendingHashBundle(null);
+      setHashPin('');
+    } else {
+      setHashError(res.error);
+    }
+  };
+
+  if (pendingHashBundle) {
+    return (
+      <div className="auth-gate">
+        <div className="auth-gate-card">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div className="sidebar-logo" aria-hidden="true">
+              <Wallet size={20} />
+            </div>
+            <div>
+              <h1 style={{ fontSize: 20, fontWeight: 800 }}>
+                Unlock Your Account
+              </h1>
+              <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                Enter the PIN for @{pendingHashBundle.profile.username} (
+                {pendingHashBundle.profile.displayName}) to open your budget on this device.
+              </p>
+            </div>
+          </div>
+
+          <form className="form-grid" onSubmit={handleUnlockHashBundle}>
+            <div>
+              <label className="field-label" htmlFor="hash-unlock-pin">
+                Account PIN
+              </label>
+              <input
+                id="hash-unlock-pin"
+                type="password"
+                inputMode="numeric"
+                className="input"
+                placeholder="4-8 digit PIN"
+                value={hashPin}
+                onChange={(e) => setHashPin(e.target.value)}
+                autoFocus
+                required
+              />
+            </div>
+
+            {hashError && <p className="form-error">{hashError}</p>}
+
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setPendingHashBundle(null);
+                  setHashError('');
+                }}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>
+                <KeyRound size={16} />
+                <span>Unlock &amp; Log In</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   if (!isAuthenticated || !activeUser) {
-    return <AuthGate theme={theme} onToggleTheme={onToggleTheme} />;
+    return (
+      <AuthGate
+        theme={theme}
+        onToggleTheme={onToggleTheme}
+        initialNotice={hashError}
+      />
+    );
   }
 
   return (
     <FinanceProvider username={activeUser.username}>
-      <AppShell theme={theme} onToggleTheme={onToggleTheme} />
+      <AppShell
+        theme={theme}
+        onToggleTheme={onToggleTheme}
+        welcomeNotice={welcomeNotice}
+        onConsumeWelcomeNotice={() => setWelcomeNotice(null)}
+      />
     </FinanceProvider>
   );
 }

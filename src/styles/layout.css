@@ -743,6 +743,45 @@
   background-color: var(--surface-hover);
 }
 
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin: 4px 0;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background-color: var(--border);
+}
+
+.auth-transfer-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background-color: var(--surface-elevated);
+}
+
+@media (max-width: 540px) {
+  .auth-gate {
+    padding: 14px 10px;
+  }
+
+  .auth-gate-card {
+    padding: 20px 16px;
+    gap: 16px;
+  }
+}
+
 .onboarding-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));

@@ -80,7 +80,7 @@ describe('App (v5) — beginner-friendly 6-tab shell, auth gate & zero Plaid', (
       seedStorage({ signedIn: false, profile: { username: 'taken', displayName: 'Taken' } });
       render(<App />);
 
-      await user.click(screen.getByRole('tab', { name: /create new account/i }));
+      await user.click(screen.getByRole('tab', { name: /create account/i }));
       await createAccountViaGate(user, { username: 'taken', displayName: 'Another' });
       expect(await screen.findByText(/already exists/i)).toBeInTheDocument();
       expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
@@ -211,7 +211,7 @@ describe('App (v5) — beginner-friendly 6-tab shell, auth gate & zero Plaid', (
 
       await user.click(within(nav()).getByRole('button', { name: 'My Profile' }));
       await user.click(screen.getByRole('button', { name: /switch account \/ log out/i }));
-      await user.click(await screen.findByRole('tab', { name: /create new account/i }));
+      await user.click(await screen.findByRole('tab', { name: /create account/i }));
       await createAccountViaGate(user, { username: 'bob', displayName: 'Bob' });
       await screen.findByText('Hi, Bob');
       await user.click(within(nav()).getByRole('button', { name: 'Money Log' }));

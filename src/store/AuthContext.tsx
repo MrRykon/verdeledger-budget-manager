@@ -14,6 +14,7 @@ import type {
   RiskTolerance,
   UserProfile,
 } from '../types/finance';
+import type { AccountTransferBundle } from '../utils/accountTransfer';
 
 export const ACCOUNTS_STORAGE_KEY = 'verdeledger-accounts-v2';
 export const ACTIVE_USER_STORAGE_KEY = 'verdeledger-active-user-v2';
@@ -83,10 +84,15 @@ export interface AuthContextValue {
   activeUser: UserProfile | null;
   isAuthenticated: boolean;
   lastSavedAt: string | null;
+  dataRevision: number;
   createProfile: (input: CreateProfileInput) => AuthActionResult;
   signIn: (username: string, pin?: string) => AuthActionResult;
   signOut: () => void;
   updateProfile: (updates: ProfileUpdateInput) => AuthActionResult;
+  importAccountBundle: (
+    bundle: AccountTransferBundle,
+    pin?: string
+  ) => AuthActionResult & { requiresPin?: boolean };
   deleteProfile: (username: string) => void;
   verifyPin: (username: string, pin: string) => boolean;
 }
@@ -156,6 +162,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     loadActiveUsername(loadStoredProfiles())
   );
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [dataRevision, setDataRevision] = useState<number>(0);
 
   const profilesRef = useRef<UserProfile[]>(profiles);
   profilesRef.current = profiles;
@@ -414,16 +421,95 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, []);
 
+  const importAccountBundle = useCallback(
+    (
+      bundle: AccountTransferBundle,
+      pin?: string
+    ): AuthActionResult & { requiresPin?: boolean } => {
+      const normalized = normalizeUsername(bundle.profile?.username ?? '');
+      const displayName = (bundle.profile?.displayName ?? '').trim();
+      if (normalized.length < 2 || !displayName) {
+        return {
+          ok: false,
+          error: 'Account transfer bundle is missing a valid username or name.',
+        };
+      }
+
+      if (bundle.profile.pinHash) {
+        if (!pin || !pin.trim()) {
+          return {
+            ok: false,
+            requiresPin: true,
+            error: 'PIN is required to unlock this account.',
+          };
+        }
+        if (hashPin(pin) !== bundle.profile.pinHash) {
+          return {
+            ok: false,
+            requiresPin: true,
+            error: 'Incorrect PIN.',
+          };
+        }
+      }
+
+      const now = new Date().toISOString();
+      const upsertedProfile: UserProfile = {
+        ...bundle.profile,
+        username: normalized,
+        displayName,
+        currency: bundle.profile.currency?.trim() || 'USD',
+        createdAt: bundle.profile.createdAt || now,
+        updatedAt: now,
+      };
+
+      const existingIdx = profilesRef.current.findIndex(
+        (p) => p.username === normalized
+      );
+      const nextProfiles =
+        existingIdx !== -1
+          ? profilesRef.current.map((p, idx) =>
+              idx === existingIdx ? upsertedProfile : p
+            )
+          : [...profilesRef.current, upsertedProfile];
+
+      profilesRef.current = nextProfiles;
+      activeUsernameRef.current = normalized;
+
+      writeProfilesToStorage(nextProfiles);
+      writeActiveUserToStorage(normalized);
+      if (typeof window !== 'undefined' && window.localStorage) {
+        try {
+          window.localStorage.setItem(
+            `${DATA_STORAGE_PREFIX}${normalized}`,
+            JSON.stringify(bundle.data)
+          );
+        } catch {
+          // Ignore storage errors
+        }
+      }
+
+      setProfiles(nextProfiles);
+      setActiveUsername(normalized);
+      setDataRevision((r) => r + 1);
+      setLastSavedAt(now);
+
+      return { ok: true, profile: upsertedProfile };
+    },
+    []
+  );
+
   const value = useMemo<AuthContextValue>(
     () => ({
       profiles,
       activeUser,
       isAuthenticated: Boolean(activeUser),
       lastSavedAt,
+      dataRevision,
       createProfile,
       signIn,
       signOut,
       updateProfile,
+      importAccountBundle,
       deleteProfile,
       verifyPin,
     }),
@@ -431,10 +517,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       profiles,
       activeUser,
       lastSavedAt,
+      dataRevision,
       createProfile,
       signIn,
       signOut,
       updateProfile,
+      importAccountBundle,
       deleteProfile,
       verifyPin,
     ]
