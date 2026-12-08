@@ -9,8 +9,10 @@ import {
   Copy,
   Download,
   FileSpreadsheet,
+  Landmark,
   Link2,
   Plus,
+  RefreshCw,
   Send,
   Trash2,
 } from 'lucide-react';
@@ -151,6 +153,8 @@ function removeLineItemInTree(
 export const WorksheetView: React.FC = () => {
   const {
     worksheets,
+    accounts,
+    transactions,
     selectedMonth,
     setSelectedMonth,
     lastSavedAt,
@@ -161,6 +165,7 @@ export const WorksheetView: React.FC = () => {
     promoteFutureToCurrent,
     clearWorksheet,
     syncWorksheetToTransactions,
+    applyPlaidTransactionsToWorksheet,
   } = useFinance();
 
   const currentMonth = getMonthKey();
@@ -250,6 +255,44 @@ export const WorksheetView: React.FC = () => {
   const handlePromoteFuture = () => {
     promoteFutureToCurrent(selectedMonth);
     setNotice('Copied all Planned numbers into Today.');
+  };
+
+  const plaidAccounts = useMemo(
+    () => accounts.filter((a) => a.source === 'plaid'),
+    [accounts]
+  );
+
+  const monthPlaidTxs = useMemo(
+    () =>
+      transactions.filter(
+        (tx) => tx.source === 'plaid' && getMonthKey(tx.date) === selectedMonth
+      ),
+    [transactions, selectedMonth]
+  );
+
+  const plaidBalanceTotal = useMemo(
+    () =>
+      plaidAccounts.reduce(
+        (sum, acc) =>
+          acc.type === 'credit' || acc.type === 'loan'
+            ? sum - acc.balance
+            : sum + acc.balance,
+        0
+      ),
+    [plaidAccounts]
+  );
+
+  const handlePullPlaidInfo = () => {
+    const res = applyPlaidTransactionsToWorksheet(selectedMonth);
+    if (res.updatedCount === 0 && res.addedCount === 0) {
+      setNotice(
+        `No synced bank transactions found for ${formatMonthLabel(selectedMonth)}.`
+      );
+      return;
+    }
+    setNotice(
+      `Pulled bank info into ${formatMonthLabel(selectedMonth)} Budget Sheet: ${res.updatedCount} updated, ${res.addedCount} added (zero double-counting).`
+    );
   };
 
   const handleSyncToMoneyLog = () => {
@@ -531,8 +574,9 @@ export const WorksheetView: React.FC = () => {
             </span>
           </div>
           <p className="feature-subtitle">
-            Compare what you spend today against what you plan to spend. Home
-            and Charts update automatically as you type.
+            Start here — every income, bill, and subscription you enter
+            automatically updates Home, Money Log options, Monthly Limits,
+            Regular Bills, and Charts (Debts stay separate).
           </p>
         </div>
 
@@ -615,6 +659,41 @@ export const WorksheetView: React.FC = () => {
       {notice && (
         <div className="form-notice" role="status">
           {notice}
+        </div>
+      )}
+
+      {(plaidAccounts.length > 0 || monthPlaidTxs.length > 0) && (
+        <div
+          className="card ws-bank-strip"
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Landmark size={18} />
+            <div>
+              <strong>Bank Info (Plaid)</strong>
+              <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                {plaidAccounts.length > 0
+                  ? `${plaidAccounts.length} linked bank account${plaidAccounts.length === 1 ? '' : 's'} · Net balance ${formatCurrency(plaidBalanceTotal, currency)}`
+                  : 'Bank transactions synced'}
+                {` · ${monthPlaidTxs.length} synced transaction${monthPlaidTxs.length === 1 ? '' : 's'} in ${formatMonthLabel(selectedMonth)}`}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={monthPlaidTxs.length === 0}
+            onClick={handlePullPlaidInfo}
+          >
+            <RefreshCw size={14} />
+            Pull Bank Info into Sheet
+          </button>
         </div>
       )}
 

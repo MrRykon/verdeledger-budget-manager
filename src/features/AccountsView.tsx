@@ -36,7 +36,7 @@ import type {
   NewAccountInput,
 } from '../types/finance';
 import { calculateNetWorth } from '../utils/finance';
-import { formatCurrency, formatDate } from '../utils/format';
+import { formatCurrency, formatDate, formatMonthLabel, getMonthKey } from '../utils/format';
 
 const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
   checking: 'Checking Account',
@@ -84,6 +84,8 @@ export const AccountsView: React.FC = () => {
   const {
     accounts,
     debts,
+    transactions,
+    selectedMonth,
     lastPlaidSyncAt,
     currency,
     addAccount,
@@ -93,6 +95,7 @@ export const AccountsView: React.FC = () => {
     disconnectPlaidItem,
     addDebt,
     addRecurring,
+    applyPlaidTransactionsToWorksheet,
   } = useFinance();
 
   const netWorth = useMemo(
@@ -272,6 +275,28 @@ export const AccountsView: React.FC = () => {
     } finally {
       setBusySync(false);
     }
+  };
+
+  const monthPlaidTxCount = useMemo(
+    () =>
+      transactions.filter(
+        (tx) => tx.source === 'plaid' && getMonthKey(tx.date) === selectedMonth
+      ).length,
+    [transactions, selectedMonth]
+  );
+
+  const handleUpdateSheetFromBank = () => {
+    setErrorMsg('');
+    const res = applyPlaidTransactionsToWorksheet(selectedMonth);
+    if (res.updatedCount === 0 && res.addedCount === 0) {
+      setNotice(
+        `No synced bank transactions found for ${formatMonthLabel(selectedMonth)}.`
+      );
+      return;
+    }
+    setNotice(
+      `Updated ${formatMonthLabel(selectedMonth)} Budget Sheet from bank: ${res.updatedCount} row(s) updated, ${res.addedCount} new row(s) added.`
+    );
   };
 
   const openAdd = () => {
@@ -508,24 +533,38 @@ export const AccountsView: React.FC = () => {
           </div>
         )}
 
-        {hasPlaidAccounts && health.ok && health.configured && (
+        {(hasPlaidAccounts || monthPlaidTxCount > 0) && (
           <div className="bank-sync-actions">
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={busySync}
-              onClick={handleImportLiabilities}
-            >
-              Import Debts from Bank
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={busySync}
-              onClick={handleImportRecurring}
-            >
-              Import Regular Bills from Bank
-            </button>
+            {hasPlaidAccounts && health.ok && health.configured && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={busySync}
+                  onClick={handleImportLiabilities}
+                >
+                  Import Debts from Bank
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={busySync}
+                  onClick={handleImportRecurring}
+                >
+                  Import Regular Bills from Bank
+                </button>
+              </>
+            )}
+            {monthPlaidTxCount > 0 && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={busySync}
+                onClick={handleUpdateSheetFromBank}
+              >
+                Update Budget Sheet from Bank
+              </button>
+            )}
           </div>
         )}
 

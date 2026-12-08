@@ -1,8 +1,12 @@
 # VerdeLedger — Personal Finance & Budget Manager
 
-> **Live Website:** [Open VerdeLedger →](https://mrrykon.github.io/verdeledger-budget-manager/)
+A clean, private, browser-based personal finance app centered around a **Budget-Sheet-first workflow**:
 
-A clean, private, browser-based personal finance app with an interactive **Budget Sheet** (Today vs. Planned + 4-week Daily Pay Trackers), **Money Log** (Entries, Monthly Limits, Regular Bills), **Goals & Debts** (Savings Goals, Debt Payoff Planner, Balances), **Charts**, and **Paycheck Clearing Dates** (Received Date vs. Money Available Date).
+- **Budget Sheet (Master Hub)**: Enter your monthly income, bills, subscriptions, and 4-week Daily Pay Trackers once — automatically updating **Home**, **Money Log options**, **Monthly Limits**, **Regular Bills**, and **Charts** (while **Debts** stay completely independent).
+- **Money Log (`+ Add Entry`)**: Pick an income source or bill straight from your Budget Sheet (auto-filling amounts and check clearing timing with zero double-counting) or log extra everyday expenses (like food or coffee) outside the sheet.
+- **Paycheck Clearing Dates**: Track **Check Received Date** vs. **Money Available Date** with Direct Deposit, Paper Check, Mobile Check, and ACH hold-day defaults.
+- **Cross-Device PC-to-Phone Login**: Move your local account and all numbers to your phone or another browser via scannable QR Code, Phone Login Link (`#transfer=`), Sync Code (`VL1:`), or Account File (`.json`), with optional PIN protection.
+- **Optional Bank Sync (Plaid)**: Connect banks via the local Node/Express backend to sync balances, match bank transactions to your Budget Sheet, and pull bank totals into your sheet.
 
 All personal data starts blank with **zero demo data** and auto-saves locally per user profile in `localStorage`.
 

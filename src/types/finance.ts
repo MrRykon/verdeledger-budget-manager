@@ -208,6 +208,7 @@ export interface Budget {
   id: string;
   category: string;
   limit: number;
+  sheetItemId?: string;
 }
 
 export type NewBudgetInput = Omit<Budget, 'id'>;
@@ -254,6 +255,7 @@ export interface RecurringItem {
   isActive: boolean;
   notes?: string;
   lastLoggedDate?: string;
+  sheetItemId?: string;
   depositMethod?: DepositMethod;
   receivedDate?: string;
   clearingDays?: number;
@@ -484,3 +486,17 @@ export type ActiveTab =
   | 'goals'
   | 'analytics'
   | 'account';
+
+export interface BudgetSheetEntryOption {
+  sheetItemId: string;
+  type: TransactionType;
+  name: string;
+  label: string;
+  category: string;
+  amount: number;
+  plannedAmount?: number;
+  depositMethod?: DepositMethod;
+  receivedDate?: string;
+  clearingDays?: number;
+  availableDate?: string;
+}

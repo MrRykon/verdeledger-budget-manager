@@ -84,6 +84,7 @@ function AppShell({
   const {
     state,
     accounts,
+    worksheets,
     selectedMonth,
     lastSavedAt: financeLastSavedAt,
     customExpenseCategories,
@@ -228,6 +229,8 @@ function AppShell({
         customExpenseCategories={customExpenseCategories}
         customIncomeCategories={customIncomeCategories}
         accounts={accounts}
+        activeWorksheet={worksheets[selectedMonth]}
+        currency={currency}
       />
 
       <ToastRegion toasts={toasts} onDismiss={dismissToast} />

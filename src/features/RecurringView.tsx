@@ -452,6 +452,11 @@ export const RecurringView: React.FC = () => {
                     >
                       {item.isActive ? 'Active' : 'Paused'}
                     </span>
+                    {item.sheetItemId && (
+                      <span className="badge badge-primary">
+                        From Budget Sheet
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div

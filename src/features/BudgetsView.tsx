@@ -328,15 +328,29 @@ export const BudgetsView: React.FC = () => {
               <div key={budget.id} className="card budget-card">
                 <div className="card-top-row">
                   <div>
-                    <span className="category-pill" style={{ fontSize: 16 }}>
-                      <span
-                        className="category-dot"
-                        style={{
-                          backgroundColor: getCategoryColor(budget.category),
-                        }}
-                      />
-                      <strong>{budget.category}</strong>
-                    </span>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: 8,
+                      }}
+                    >
+                      <span className="category-pill" style={{ fontSize: 16 }}>
+                        <span
+                          className="category-dot"
+                          style={{
+                            backgroundColor: getCategoryColor(budget.category),
+                          }}
+                        />
+                        <strong>{budget.category}</strong>
+                      </span>
+                      {budget.sheetItemId && (
+                        <span className="badge badge-primary">
+                          From Budget Sheet
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div className="row-actions">
                     <span className={`badge ${badgeClass}`}>

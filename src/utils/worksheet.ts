@@ -1,9 +1,11 @@
 import type {
+  BudgetSheetEntryOption,
   DailyEarningsGrid,
   EarningsGridTotals,
   MonthlyWorksheet,
   SheetIncomeSource,
   SheetLineItem,
+  TransactionType,
   WorksheetSummary,
 } from '../types/finance';
 
@@ -495,4 +497,66 @@ export function exportWorksheetToCSV(sheet: MonthlyWorksheet): string {
   }
 
   return lines.join('\n');
+}
+
+export function getBudgetSheetOptions(
+  sheet: MonthlyWorksheet | undefined,
+  type?: TransactionType
+): BudgetSheetEntryOption[] {
+  if (!sheet) return [];
+
+  const options: BudgetSheetEntryOption[] = [];
+
+  if (!type || type === 'income') {
+    for (const src of sheet.incomeSources) {
+      const name = src.name.trim() || 'Income Source';
+      const amount = round2(resolveIncomeSourceAmount(src, sheet.earningsGrids));
+      options.push({
+        sheetItemId: `inc:${src.id}`,
+        type: 'income',
+        name,
+        label: name,
+        category: 'Salary',
+        amount,
+        plannedAmount: amount,
+        depositMethod: src.depositMethod,
+        receivedDate: src.receivedDate,
+        clearingDays: src.clearingDays,
+        availableDate: src.availableDate,
+      });
+    }
+  }
+
+  if (!type || type === 'expense') {
+    const walkExpenses = (
+      items: SheetLineItem[],
+      trail: string[],
+      topCategory?: string
+    ) => {
+      for (const item of items) {
+        const cleanName = item.name.trim() || 'Expense';
+        const rootCat = topCategory || cleanName;
+        const nextTrail = [...trail, cleanName];
+        if (item.children && item.children.length > 0) {
+          walkExpenses(item.children, nextTrail, rootCat);
+        } else {
+          const currentAmt = round2(Math.max(0, safeNum(item.current)));
+          const plannedAmt = round2(Math.max(0, safeNum(item.future)));
+          options.push({
+            sheetItemId: `exp:${item.id}`,
+            type: 'expense',
+            name: cleanName,
+            label: nextTrail.join(' › '),
+            category: rootCat,
+            amount: currentAmt > 0 ? currentAmt : plannedAmt,
+            plannedAmount: plannedAmt,
+          });
+        }
+      }
+    };
+
+    walkExpenses(sheet.expenses, []);
+  }
+
+  return options;
 }

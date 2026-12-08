@@ -2,6 +2,7 @@ import type {
   Breakdown503020,
   Budget,
   BudgetProgress,
+  BudgetSheetEntryOption,
   BudgetStatus,
   CashAvailabilitySummary,
   CashFlowEvent,
@@ -1322,6 +1323,11 @@ function collectSheetLeafItems(
   return result;
 }
 
+function normalizeSheetItemId(id: string | undefined): string {
+  if (!id) return '';
+  return id.replace(/^sheet-/, '');
+}
+
 export function getUnifiedMonthEntries(
   state: FinanceState,
   monthKey: string
@@ -1333,6 +1339,7 @@ export function getUnifiedMonthEntries(
   for (const tx of monthTxs) {
     if (tx.sheetItemId) {
       syncedSheetIds.add(tx.sheetItemId);
+      syncedSheetIds.add(normalizeSheetItemId(tx.sheetItemId));
     }
     entries.push({
       id: tx.id,
@@ -1354,7 +1361,12 @@ export function getUnifiedMonthEntries(
 
   for (const src of sheet.incomeSources) {
     const sheetItemId = `sheet-inc:${src.id}`;
-    if (syncedSheetIds.has(sheetItemId)) continue;
+    if (
+      syncedSheetIds.has(sheetItemId) ||
+      syncedSheetIds.has(`inc:${src.id}`)
+    ) {
+      continue;
+    }
     const amount = resolveIncomeSourceAmount(src, sheet.earningsGrids);
     if (amount > 0) {
       entries.push({
@@ -1372,7 +1384,12 @@ export function getUnifiedMonthEntries(
 
   for (const { item, topParentName } of collectSheetLeafItems(sheet.expenses)) {
     const sheetItemId = `sheet-exp:${item.id}`;
-    if (syncedSheetIds.has(sheetItemId)) continue;
+    if (
+      syncedSheetIds.has(sheetItemId) ||
+      syncedSheetIds.has(`exp:${item.id}`)
+    ) {
+      continue;
+    }
     const amount = Number(item.current) || 0;
     if (amount > 0) {
       const cat = item.name.trim() || topParentName.trim() || 'Other';
@@ -1394,7 +1411,12 @@ export function getUnifiedMonthEntries(
 
   for (const { item } of collectSheetLeafItems(sheet.debts)) {
     const sheetItemId = `sheet-debt:${item.id}`;
-    if (syncedSheetIds.has(sheetItemId)) continue;
+    if (
+      syncedSheetIds.has(sheetItemId) ||
+      syncedSheetIds.has(`debt:${item.id}`)
+    ) {
+      continue;
+    }
     const amount = Number(item.current) || 0;
     if (amount > 0) {
       entries.push({
@@ -1539,16 +1561,41 @@ export function calculateUnifiedBudgetProgress(
   const entries = getUnifiedMonthEntries(state, monthKey);
   const spentByCategory = new Map<string, number>();
 
+  const sheetLeafToTopCategory = new Map<string, string>();
+  const sheet = state.worksheets?.[monthKey];
+  if (sheet) {
+    for (const { item, topParentName } of collectSheetLeafItems(sheet.expenses)) {
+      const topClean = topParentName.trim().toLowerCase();
+      if (topClean) {
+        sheetLeafToTopCategory.set(`exp:${item.id}`, topClean);
+      }
+    }
+  }
+
+  const addSpent = (catLower: string, amount: number) => {
+    spentByCategory.set(catLower, (spentByCategory.get(catLower) ?? 0) + amount);
+  };
+
   for (const entry of entries) {
     if (entry.type !== 'expense') continue;
     if (entry.source === 'ledger' && entry.transaction) {
+      const normId = normalizeSheetItemId(entry.transaction.sheetItemId);
+      const topCat = normId ? sheetLeafToTopCategory.get(normId) : undefined;
       for (const slice of getTransactionSlices(entry.transaction)) {
         const key = slice.category.toLowerCase();
-        spentByCategory.set(key, (spentByCategory.get(key) ?? 0) + slice.amount);
+        addSpent(key, slice.amount);
+        if (topCat && topCat !== key) {
+          addSpent(topCat, slice.amount);
+        }
       }
     } else {
       const key = entry.category.toLowerCase();
-      spentByCategory.set(key, (spentByCategory.get(key) ?? 0) + entry.amount);
+      addSpent(key, entry.amount);
+      const normId = normalizeSheetItemId(entry.sheetItemId);
+      const topCat = normId ? sheetLeafToTopCategory.get(normId) : undefined;
+      if (topCat && topCat !== key) {
+        addSpent(topCat, entry.amount);
+      }
     }
   }
 
@@ -1641,7 +1688,7 @@ export function calculateCashAvailability(
     }
 
     // Virtual entry from Budget Sheet
-    const srcId = entry.sheetItemId?.replace(/^sheet-inc:/, '');
+    const srcId = entry.sheetItemId?.replace(/^(sheet-)?inc:/, '');
     const sheetSrc = sheet?.incomeSources.find((s) => s.id === srcId);
     const receivedDate = sheetSrc?.receivedDate || entry.date;
     const availableDate =
@@ -1675,4 +1722,101 @@ export function calculateCashAvailability(
     availableLeftOver: Number((availableIncome - totalExpenses).toFixed(2)),
     pendingChecks,
   };
+}
+
+function normalizeMatchText(value: string | undefined): string {
+  return (value ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function matchPlaidTransactionToSheetOption(
+  tx: {
+    description: string;
+    merchantName?: string;
+    category: string;
+    type: TransactionType;
+  },
+  options: BudgetSheetEntryOption[]
+): BudgetSheetEntryOption | null {
+  const candidates = options.filter((opt) => opt.type === tx.type);
+  if (candidates.length === 0) return null;
+
+  const txTexts = [
+    normalizeMatchText(tx.merchantName),
+    normalizeMatchText(tx.description),
+  ].filter(Boolean);
+  const txCategory = normalizeMatchText(tx.category);
+  const txTokens = new Set(
+    txTexts
+      .join(' ')
+      .split(' ')
+      .filter((t) => t.length >= 3)
+  );
+
+  let bestOption: BudgetSheetEntryOption | null = null;
+  let bestScore = 0;
+
+  for (const opt of candidates) {
+    const optName = normalizeMatchText(opt.name);
+    const optLabel = normalizeMatchText(opt.label);
+    const optCategory = normalizeMatchText(opt.category);
+    let score = 0;
+
+    for (const txt of txTexts) {
+      if (!txt) continue;
+      if (optName && txt === optName) {
+        score = Math.max(score, 100);
+      } else if (optLabel && txt === optLabel) {
+        score = Math.max(score, 95);
+      } else if (
+        optName.length >= 3 &&
+        (txt.includes(optName) || optName.includes(txt))
+      ) {
+        score = Math.max(score, 80);
+      }
+    }
+
+    if (score < 80 && optName) {
+      const optParts = optName
+        .split(' ')
+        .filter((t) => t.length >= 3);
+      if (optParts.length > 0) {
+        const overlap = optParts.filter((p) => txTokens.has(p)).length;
+        if (overlap > 0) {
+          score = Math.max(score, 50 + Math.min(30, overlap * 15));
+        }
+      }
+    }
+
+    if (
+      score < 50 &&
+      txCategory &&
+      txCategory !== 'other' &&
+      txCategory !== 'general'
+    ) {
+      if (optName === txCategory || optCategory === txCategory) {
+        score = Math.max(score, 40);
+      } else if (
+        optName.length >= 3 &&
+        (txCategory.includes(optName) || optName.includes(txCategory))
+      ) {
+        score = Math.max(score, 32);
+      } else if (
+        optCategory.length >= 3 &&
+        (txCategory.includes(optCategory) || optCategory.includes(txCategory))
+      ) {
+        score = Math.max(score, 28);
+      }
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestOption = opt;
+    }
+  }
+
+  return bestScore >= 28 ? bestOption : null;
 }

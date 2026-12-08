@@ -36,7 +36,13 @@ import {
   isIncomeAvailable,
 } from '../utils/finance';
 import { downloadCSV, exportTransactionsToCSV, parseTransactionsFromCSV } from '../utils/csv';
-import { formatCurrency, formatDate, formatMonthLabel, getTodayISO } from '../utils/format';
+import {
+  formatCurrency,
+  formatDate,
+  formatMonthLabel,
+  getTodayISO,
+} from '../utils/format';
+import { getBudgetSheetOptions } from '../utils/worksheet';
 
 interface SplitRowDraft {
   id: string;
@@ -53,6 +59,7 @@ interface TransactionFormState {
   date: string;
   paymentMethod: string;
   accountId: string;
+  sheetItemId: string;
   depositMethod: DepositMethod;
   receivedDate: string;
   clearingDays: string;
@@ -81,6 +88,7 @@ function makeInitialForm(
       date: tx.date,
       paymentMethod: tx.paymentMethod,
       accountId: tx.accountId ?? '',
+      sheetItemId: tx.sheetItemId ? tx.sheetItemId.replace(/^sheet-/, '') : '',
       depositMethod: dm,
       receivedDate: recDate,
       clearingDays: String(days),
@@ -107,6 +115,7 @@ function makeInitialForm(
     date: today,
     paymentMethod: PAYMENT_METHODS[0],
     accountId: '',
+    sheetItemId: '',
     depositMethod: 'direct_deposit',
     receivedDate: today,
     clearingDays: '0',
@@ -123,6 +132,8 @@ export const TransactionsView: React.FC = () => {
     transactions,
     accounts,
     rules,
+    worksheets,
+    selectedMonth,
     customExpenseCategories,
     customIncomeCategories,
     currency,
@@ -293,7 +304,51 @@ export const TransactionsView: React.FC = () => {
       ...prev,
       type: nextType,
       category: nextCategory,
+      sheetItemId: '',
     }));
+  };
+
+  const activeSheet = worksheets[selectedMonth];
+  const sheetOptionsForType = useMemo(
+    () => getBudgetSheetOptions(activeSheet, form.type),
+    [activeSheet, form.type]
+  );
+
+  const handleSelectBudgetSheetOption = (selectedId: string) => {
+    if (!selectedId) {
+      setForm((prev) => ({ ...prev, sheetItemId: '' }));
+      return;
+    }
+    const opt = sheetOptionsForType.find((o) => o.sheetItemId === selectedId);
+    if (!opt) {
+      setForm((prev) => ({ ...prev, sheetItemId: selectedId }));
+      return;
+    }
+    setForm((prev) => {
+      const nextDate = opt.receivedDate || prev.date;
+      const nextDm = opt.depositMethod ?? prev.depositMethod;
+      const nextClearing =
+        opt.clearingDays !== undefined
+          ? String(opt.clearingDays)
+          : prev.clearingDays;
+      const nextAvail =
+        opt.availableDate ||
+        (opt.type === 'income' && opt.receivedDate && opt.clearingDays !== undefined
+          ? calculateAvailableDate(opt.receivedDate, opt.clearingDays)
+          : prev.availableDate);
+      return {
+        ...prev,
+        sheetItemId: opt.sheetItemId,
+        description: opt.name,
+        category: opt.category || prev.category,
+        amount: opt.amount > 0 ? String(opt.amount) : prev.amount,
+        date: nextDate,
+        depositMethod: nextDm,
+        receivedDate: opt.receivedDate || nextDate,
+        clearingDays: nextClearing,
+        availableDate: nextAvail,
+      };
+    });
   };
 
   const toggleSplitMode = (enabled: boolean) => {
@@ -434,6 +489,7 @@ export const TransactionsView: React.FC = () => {
       date: form.date,
       paymentMethod: form.paymentMethod.trim() || 'Checking',
       accountId: form.accountId || undefined,
+      sheetItemId: form.sheetItemId || undefined,
       depositMethod: form.type === 'income' ? form.depositMethod : undefined,
       receivedDate: form.type === 'income' ? recDate : undefined,
       clearingDays: form.type === 'income' ? clearingDays : undefined,
@@ -1139,6 +1195,39 @@ export const TransactionsView: React.FC = () => {
                 </div>
               </div>
 
+              {sheetOptionsForType.length > 0 && (
+                <div className="form-field form-field-full">
+                  <label className="form-label" htmlFor="tx-sheet-item">
+                    From Your Budget Sheet
+                  </label>
+                  <select
+                    id="tx-sheet-item"
+                    className="select"
+                    value={form.sheetItemId}
+                    onChange={(e) => handleSelectBudgetSheetOption(e.target.value)}
+                  >
+                    <option value="">
+                      {form.type === 'income'
+                        ? 'Outside Budget Sheet (Other Income)'
+                        : 'Outside Budget Sheet (Extra Expense — e.g. Food, Coffee)'}
+                    </option>
+                    {sheetOptionsForType.map((opt) => (
+                      <option key={opt.sheetItemId} value={opt.sheetItemId}>
+                        {opt.label}
+                        {opt.amount > 0
+                          ? ` — ${formatCurrency(opt.amount, currency)}`
+                          : ''}
+                      </option>
+                    ))}
+                  </select>
+                  {form.sheetItemId && (
+                    <span className="field-hint">
+                      Amount filled from your Budget Sheet (editable if different) — linked so Home &amp; Charts never double-count.
+                    </span>
+                  )}
+                </div>
+              )}
+
               <div className="form-field">
                 <label className="form-label" htmlFor="tx-amount">
                   Amount
@@ -1212,6 +1301,35 @@ export const TransactionsView: React.FC = () => {
                     {!categoryChoices.includes(form.category) && (
                       <option value={form.category}>{form.category}</option>
                     )}
+                  </select>
+                </div>
+              )}
+
+              {accounts.length > 0 && (
+                <div className="form-field form-field-full">
+                  <label className="form-label" htmlFor="tx-account">
+                    Bank Account (optional)
+                  </label>
+                  <select
+                    id="tx-account"
+                    className="select"
+                    value={form.accountId}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        accountId: e.target.value,
+                      }))
+                    }
+                  >
+                    <option value="">None / Cash</option>
+                    {accounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.institutionName ? `${acc.institutionName} · ` : ''}
+                        {acc.name}
+                        {acc.mask ? ` (••••${acc.mask})` : ''}
+                        {acc.source === 'plaid' ? ' — Bank Synced' : ''}
+                      </option>
+                    ))}
                   </select>
                 </div>
               )}
@@ -1356,32 +1474,6 @@ export const TransactionsView: React.FC = () => {
                       )}
                     </select>
                   </div>
-
-                  {accounts.length > 0 && (
-                    <div className="form-field">
-                      <label className="form-label" htmlFor="tx-account">
-                        Account (optional)
-                      </label>
-                      <select
-                        id="tx-account"
-                        className="select"
-                        value={form.accountId}
-                        onChange={(e) =>
-                          setForm((prev) => ({
-                            ...prev,
-                            accountId: e.target.value,
-                          }))
-                        }
-                      >
-                        <option value="">None</option>
-                        {accounts.map((acc) => (
-                          <option key={acc.id} value={acc.id}>
-                            {acc.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
 
                   <div className="form-field form-field-full">
                     <label className="form-label" htmlFor="tx-tags">

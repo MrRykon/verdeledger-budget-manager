@@ -186,8 +186,8 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
             Hi, {activeUser?.displayName || 'there'}
           </h2>
           <p className="section-subtitle" style={{ fontSize: 14 }}>
-            Here is a live summary of your Budget Sheet, Money Log, and Balances for{' '}
-            {formatMonthLabel(selectedMonth)}.
+            Your Budget Sheet drives Home, Money Log options, Monthly Limits, Regular Bills, and Charts for{' '}
+            {formatMonthLabel(selectedMonth)} (Debts stay separate).
           </p>
         </div>
 
@@ -409,7 +409,7 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
             <div>
               <h3 className="section-title">3 Easy Steps to Get Started</h3>
               <p className="section-subtitle">
-                Everything starts blank and saves automatically as you type. Pick any step below.
+                Start with your Budget Sheet — it updates Home, Money Log choices, Limits, Bills, and Charts automatically (while Debts stay independent).
               </p>
             </div>
             <Badge tone="primary">Getting Started</Badge>
@@ -422,9 +422,9 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
               onClick={() => onNavigate('sheet')}
             >
               <Badge tone="primary">Step 1</Badge>
-              <strong style={{ fontSize: 15 }}>Fill out your Budget Sheet</strong>
+              <strong style={{ fontSize: 15 }}>Start in your Budget Sheet</strong>
               <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-                Plan your monthly income, bills, and everyday spending side by side.
+                Enter your income, bills, and subscriptions once to power your whole budget.
               </span>
             </button>
 
@@ -642,7 +642,14 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
                 <Landmark size={18} />
               </div>
               <div>
-                <h3 className="section-title">My Balances</h3>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <h3 className="section-title">My Balances</h3>
+                  {accounts.some((a) => a.source === 'plaid') && (
+                    <Badge tone="primary">
+                      Bank Synced (Plaid · {accounts.filter((a) => a.source === 'plaid').length})
+                    </Badge>
+                  )}
+                </div>
                 <p className="section-subtitle">
                   Your cash, bank accounts, cards, and debts in one place
                 </p>

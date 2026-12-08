@@ -337,7 +337,7 @@ describe('v6 Connected Tracking, Instant Auto-Save & Manual Balance Sync', () =>
       expect(screen.getAllByText('Housing').length).toBeGreaterThan(0);
 
       // 4. Navigate to Money Log -> Monthly Limits -> Use Budget Sheet for Limits
-      await user.click(within(nav()).getByRole('button', { name: 'Money Log' }));
+      await user.click(within(nav()).getByRole('button', { name: /^money log/i }));
       await user.click(screen.getByRole('tab', { name: /monthly limits/i }));
       await user.click(screen.getByRole('button', { name: /use budget sheet for limits/i }));
       expect(screen.getByRole('progressbar', { name: 'Housing limit usage' })).toBeInTheDocument();

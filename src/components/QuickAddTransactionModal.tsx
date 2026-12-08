@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp, Clock } from 'lucide-react';
 import type {
   DepositMethod,
   FinancialAccount,
+  MonthlyWorksheet,
   NewTransactionInput,
   TransactionType,
 } from '../types/finance';
@@ -14,7 +15,8 @@ import {
   getIncomeCategories,
   PAYMENT_METHODS,
 } from '../utils/finance';
-import { formatDate, getTodayISO } from '../utils/format';
+import { formatCurrency, formatDate, getTodayISO } from '../utils/format';
+import { getBudgetSheetOptions } from '../utils/worksheet';
 import { Badge } from './Badge';
 import { Modal } from './Modal';
 
@@ -25,6 +27,8 @@ interface QuickAddTransactionModalProps {
   customExpenseCategories?: string[];
   customIncomeCategories?: string[];
   accounts?: FinancialAccount[];
+  activeWorksheet?: MonthlyWorksheet;
+  currency?: string;
 }
 
 export function QuickAddTransactionModal({
@@ -34,6 +38,8 @@ export function QuickAddTransactionModal({
   customExpenseCategories = [],
   customIncomeCategories = [],
   accounts = [],
+  activeWorksheet,
+  currency = 'USD',
 }: QuickAddTransactionModalProps) {
   const expenseCategories = useMemo(
     () => getExpenseCategories(customExpenseCategories),
@@ -45,6 +51,7 @@ export function QuickAddTransactionModal({
   );
 
   const [type, setType] = useState<TransactionType>('expense');
+  const [selectedSheetItemId, setSelectedSheetItemId] = useState<string>('');
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<string>(
@@ -56,17 +63,23 @@ export function QuickAddTransactionModal({
   const [receivedDate, setReceivedDate] = useState<string>(getTodayISO());
   const [clearingDays, setClearingDays] = useState<string>('0');
   const [availableDate, setAvailableDate] = useState<string>(getTodayISO());
+  const [accountId, setAccountId] = useState<string>('');
   const [showMore, setShowMore] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<string>(PAYMENT_METHODS[0]);
-  const [accountId, setAccountId] = useState<string>('');
   const [tagsInput, setTagsInput] = useState<string>('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
+
+  const sheetOptions = useMemo(
+    () => getBudgetSheetOptions(activeWorksheet, type),
+    [activeWorksheet, type]
+  );
 
   useEffect(() => {
     if (open) {
       const today = getTodayISO();
       setError('');
+      setSelectedSheetItemId('');
       setDate(today);
       setReceivedDate(today);
       setAvailableDate(
@@ -75,13 +88,51 @@ export function QuickAddTransactionModal({
     }
   }, [open]);
 
-  const categories = type === 'expense' ? expenseCategories : incomeCategories;
+  const baseCategories = type === 'expense' ? expenseCategories : incomeCategories;
+  const categories = useMemo(() => {
+    if (category && !baseCategories.includes(category)) {
+      return [category, ...baseCategories];
+    }
+    return baseCategories;
+  }, [baseCategories, category]);
 
   const handleTypeChange = (nextType: TransactionType) => {
     setType(nextType);
+    setSelectedSheetItemId('');
     const nextList = nextType === 'expense' ? expenseCategories : incomeCategories;
     if (!nextList.includes(category)) {
       setCategory(nextList[0] ?? 'Other');
+    }
+  };
+
+  const handleSheetSelectionChange = (sheetItemId: string) => {
+    setSelectedSheetItemId(sheetItemId);
+    if (!sheetItemId) return;
+    const opt = sheetOptions.find((o) => o.sheetItemId === sheetItemId);
+    if (!opt) return;
+
+    if (opt.type === 'income') {
+      const nextMethod = opt.depositMethod ?? 'direct_deposit';
+      const nextDays =
+        opt.clearingDays !== undefined
+          ? opt.clearingDays
+          : getDefaultClearingDays(nextMethod);
+      const nextReceived = opt.receivedDate || receivedDate || getTodayISO();
+      const nextAvail =
+        opt.availableDate || calculateAvailableDate(nextReceived, nextDays);
+
+      setDescription(opt.name);
+      setCategory(opt.category || 'Salary');
+      setAmount(opt.amount > 0 ? String(opt.amount) : '');
+      setDepositMethod(nextMethod);
+      setReceivedDate(nextReceived);
+      setDate(nextReceived);
+      setClearingDays(String(nextDays));
+      setAvailableDate(nextAvail);
+    } else {
+      setDescription(opt.label || opt.name);
+      setCategory(opt.category || 'Other');
+      setAmount(opt.amount > 0 ? String(opt.amount) : '');
     }
   };
 
@@ -139,6 +190,7 @@ export function QuickAddTransactionModal({
       date: type === 'income' ? effectiveReceived : date || getTodayISO(),
       paymentMethod,
       accountId: accountId || undefined,
+      sheetItemId: selectedSheetItemId || undefined,
       tags: parsedTags.length > 0 ? parsedTags : undefined,
       source: 'manual',
       notes: notes.trim() || undefined,
@@ -157,6 +209,7 @@ export function QuickAddTransactionModal({
     setTagsInput('');
     setNotes('');
     setAccountId('');
+    setSelectedSheetItemId('');
     setDepositMethod('direct_deposit');
     setClearingDays('0');
     setShowMore(false);
@@ -185,6 +238,35 @@ export function QuickAddTransactionModal({
               Money In (Income)
             </button>
           </div>
+        </div>
+
+        {/* Budget-Sheet-First Picker */}
+        <div>
+          <label className="field-label" htmlFor="qa-sheet-item">
+            Choose from Budget Sheet
+          </label>
+          <select
+            id="qa-sheet-item"
+            className="select"
+            value={selectedSheetItemId}
+            onChange={(e) => handleSheetSelectionChange(e.target.value)}
+          >
+            <option value="">
+              {type === 'income'
+                ? 'Outside Budget Sheet (Other Income)'
+                : 'Outside Budget Sheet (Extra Expense — e.g. Food, Coffee)'}
+            </option>
+            {sheetOptions.map((opt) => (
+              <option key={opt.sheetItemId} value={opt.sheetItemId}>
+                {opt.label} — {formatCurrency(opt.amount, currency)}
+              </option>
+            ))}
+          </select>
+          {selectedSheetItemId && type === 'income' && (
+            <span style={{ fontSize: 12, color: 'var(--primary)', display: 'block', marginTop: 4 }}>
+              Amount filled from your Budget Sheet (editable if different)
+            </span>
+          )}
         </div>
 
         <div className="form-row-2">
@@ -254,22 +336,53 @@ export function QuickAddTransactionModal({
           />
         </div>
 
-        <div>
-          <label className="field-label" htmlFor="qa-category">
-            Category
-          </label>
-          <select
-            id="qa-category"
-            className="select"
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-          >
-            {categories.map((cat) => (
-              <option key={cat} value={cat}>
-                {cat}
-              </option>
-            ))}
-          </select>
+        <div className={accounts.length > 0 ? 'form-row-2' : undefined}>
+          <div>
+            <label className="field-label" htmlFor="qa-category">
+              Category
+            </label>
+            <select
+              id="qa-category"
+              className="select"
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+            >
+              {categories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {accounts.length > 0 && (
+            <div>
+              <label className="field-label" htmlFor="qa-account">
+                Bank Account (Optional)
+              </label>
+              <select
+                id="qa-account"
+                className="select"
+                value={accountId}
+                onChange={(e) => setAccountId(e.target.value)}
+              >
+                <option value="">Not specified</option>
+                {accounts.map((acc) => {
+                  const inst = acc.institutionName ? `${acc.institutionName} · ` : '';
+                  const mask = acc.mask ? ` (••••${acc.mask})` : '';
+                  const synced = acc.source === 'plaid' ? ' [Bank Synced]' : '';
+                  return (
+                    <option key={acc.id} value={acc.id}>
+                      {inst}
+                      {acc.name}
+                      {mask}
+                      {synced}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          )}
         </div>
 
         {type === 'income' && (
@@ -381,45 +494,22 @@ export function QuickAddTransactionModal({
                 border: '1px solid var(--border)',
               }}
             >
-              <div className={accounts.length > 0 ? 'form-row-2' : undefined}>
-                <div>
-                  <label className="field-label" htmlFor="qa-payment">
-                    How did you pay?
-                  </label>
-                  <select
-                    id="qa-payment"
-                    className="select"
-                    value={paymentMethod}
-                    onChange={(e) => setPaymentMethod(e.target.value)}
-                  >
-                    {PAYMENT_METHODS.map((pm) => (
-                      <option key={pm} value={pm}>
-                        {pm}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {accounts.length > 0 && (
-                  <div>
-                    <label className="field-label" htmlFor="qa-account">
-                      Account
-                    </label>
-                    <select
-                      id="qa-account"
-                      className="select"
-                      value={accountId}
-                      onChange={(e) => setAccountId(e.target.value)}
-                    >
-                      <option value="">Not specified</option>
-                      {accounts.map((acc) => (
-                        <option key={acc.id} value={acc.id}>
-                          {acc.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+              <div>
+                <label className="field-label" htmlFor="qa-payment">
+                  How did you pay?
+                </label>
+                <select
+                  id="qa-payment"
+                  className="select"
+                  value={paymentMethod}
+                  onChange={(e) => setPaymentMethod(e.target.value)}
+                >
+                  {PAYMENT_METHODS.map((pm) => (
+                    <option key={pm} value={pm}>
+                      {pm}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="form-row-2">

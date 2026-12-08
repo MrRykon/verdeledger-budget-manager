@@ -33,11 +33,13 @@ import {
   advanceRecurringDate,
   applyCategoryRulesToTransaction,
   calculateAvailableDate,
+  matchPlaidTransactionToSheetOption,
 } from '../utils/finance';
 import {
   cloneWorksheetForMonth,
   computeLineItemTotals,
   createEmptyWorksheet,
+  getBudgetSheetOptions,
   promoteSheetFutureValues,
   resolveIncomeSourceAmount,
 } from '../utils/worksheet';
@@ -189,6 +191,128 @@ function collectLeafItems(
   return result;
 }
 
+function syncSheetDerivedItems(
+  data: FinanceState,
+  sheet: MonthlyWorksheet
+): { recurring: RecurringItem[]; budgets: Budget[] } {
+  const existingRecBySheetId = new Map<string, RecurringItem>();
+  for (const r of data.recurring) {
+    if (r.sheetItemId) {
+      existingRecBySheetId.set(r.sheetItemId, r);
+    }
+  }
+
+  const desiredSheetRecs: RecurringItem[] = [];
+
+  for (const src of sheet.incomeSources) {
+    const sheetItemId = `inc:${src.id}`;
+    const existing = existingRecBySheetId.get(sheetItemId);
+    const amount = Number(
+      resolveIncomeSourceAmount(src, sheet.earningsGrids).toFixed(2)
+    );
+    const receivedDate = src.receivedDate || existing?.receivedDate;
+    const clearingDays =
+      src.clearingDays !== undefined ? src.clearingDays : existing?.clearingDays;
+    const availableDate =
+      src.availableDate ||
+      (receivedDate && clearingDays !== undefined
+        ? calculateAvailableDate(receivedDate, clearingDays)
+        : existing?.availableDate);
+    const nextDueDate =
+      src.receivedDate && src.receivedDate !== existing?.receivedDate
+        ? src.receivedDate
+        : existing?.nextDueDate || src.receivedDate || `${sheet.monthKey}-01`;
+
+    desiredSheetRecs.push({
+      id: existing?.id ?? generateId('rec'),
+      sheetItemId,
+      name: src.name.trim() || 'Income Source',
+      type: 'income',
+      amount,
+      category: 'Salary',
+      frequency: existing?.frequency ?? 'monthly',
+      nextDueDate,
+      paymentMethod:
+        existing?.paymentMethod ||
+        (src.depositMethod === 'paper_check' ? 'Paper Check' : 'Direct Deposit'),
+      isActive: existing ? existing.isActive : true,
+      notes: existing?.notes,
+      lastLoggedDate: existing?.lastLoggedDate,
+      depositMethod: src.depositMethod ?? existing?.depositMethod,
+      receivedDate,
+      clearingDays,
+      availableDate,
+    });
+  }
+
+  for (const { item, topParentName } of collectLeafItems(sheet.expenses)) {
+    const sheetItemId = `exp:${item.id}`;
+    const existing = existingRecBySheetId.get(sheetItemId);
+    const rawCurrent = Number(item.current) || 0;
+    const rawFuture = Number(item.future) || 0;
+    const amount = Number(
+      Math.max(0, rawCurrent > 0 ? rawCurrent : rawFuture).toFixed(2)
+    );
+    const category =
+      topParentName.trim() || item.name.trim() || existing?.category || 'Other';
+
+    desiredSheetRecs.push({
+      id: existing?.id ?? generateId('rec'),
+      sheetItemId,
+      name: item.name.trim() || category,
+      type: 'expense',
+      amount,
+      category,
+      frequency: existing?.frequency ?? 'monthly',
+      nextDueDate: existing?.nextDueDate || `${sheet.monthKey}-01`,
+      paymentMethod: existing?.paymentMethod || 'Bank Account',
+      isActive: existing ? existing.isActive : true,
+      notes: existing?.notes,
+      lastLoggedDate: existing?.lastLoggedDate,
+    });
+  }
+
+  const manualRecurring = data.recurring.filter((r) => !r.sheetItemId);
+  const nextRecurring: RecurringItem[] = [
+    ...manualRecurring,
+    ...desiredSheetRecs,
+  ];
+
+  const manualBudgets = data.budgets.filter((b) => !b.sheetItemId);
+  const manualBudgetCats = new Set(
+    manualBudgets.map((b) => b.category.toLowerCase())
+  );
+  const existingBudgetBySheetId = new Map<string, Budget>();
+  for (const b of data.budgets) {
+    if (b.sheetItemId) {
+      existingBudgetBySheetId.set(b.sheetItemId, b);
+    }
+  }
+
+  const desiredSheetBudgets: Budget[] = [];
+  for (const item of sheet.expenses) {
+    const cleanName = item.name.trim();
+    if (!cleanName) continue;
+    const totals = computeLineItemTotals(item);
+    const limit = totals.future > 0 ? totals.future : totals.current;
+    if (limit <= 0) continue;
+    if (manualBudgetCats.has(cleanName.toLowerCase())) continue;
+
+    const sheetItemId = `exp:${item.id}`;
+    const existing = existingBudgetBySheetId.get(sheetItemId);
+    desiredSheetBudgets.push({
+      id: existing?.id ?? generateId('bud'),
+      sheetItemId,
+      category: cleanName,
+      limit: Number(limit.toFixed(2)),
+    });
+  }
+
+  const nextBudgets: Budget[] = [...manualBudgets, ...desiredSheetBudgets];
+
+  return { recurring: nextRecurring, budgets: nextBudgets };
+}
+
 interface InternalStoreState {
   ownerKey: string;
   data: FinanceState;
@@ -287,6 +411,14 @@ type FinanceAction =
       };
     }
   | { type: 'CLEAR_WORKSHEET'; payload: string }
+  | {
+      type: 'APPLY_PLAID_TO_WORKSHEET';
+      payload: {
+        monthKey: string;
+        sheet: MonthlyWorksheet;
+        transactions: Transaction[];
+      };
+    }
   | { type: 'IMPORT_BACKUP'; payload: FinanceState }
   | { type: 'SET_CURRENCY'; payload: string }
   | { type: 'CLEAR_ALL_DATA' };
@@ -670,33 +802,61 @@ function financeReducer(
       });
     }
 
-    case 'SAVE_WORKSHEET':
+    case 'SAVE_WORKSHEET': {
+      const savedSheet: MonthlyWorksheet = {
+        ...action.payload.sheet,
+        monthKey: action.payload.monthKey,
+        updatedAt: new Date().toISOString(),
+      };
+      const synced = syncSheetDerivedItems(data, savedSheet);
       return withData({
         ...data,
+        recurring: synced.recurring,
+        budgets: synced.budgets,
         worksheets: {
           ...(data.worksheets ?? {}),
-          [action.payload.monthKey]: {
-            ...action.payload.sheet,
-            monthKey: action.payload.monthKey,
-            updatedAt: new Date().toISOString(),
-          },
+          [action.payload.monthKey]: savedSheet,
         },
       });
+    }
 
     case 'UPDATE_WORKSHEET': {
       const current =
         (data.worksheets ?? {})[action.payload.monthKey] ??
         createEmptyWorksheet(action.payload.monthKey);
       const updated = action.payload.updater(current);
+      const savedSheet: MonthlyWorksheet = {
+        ...updated,
+        monthKey: action.payload.monthKey,
+        updatedAt: new Date().toISOString(),
+      };
+      const synced = syncSheetDerivedItems(data, savedSheet);
       return withData({
         ...data,
+        recurring: synced.recurring,
+        budgets: synced.budgets,
         worksheets: {
           ...(data.worksheets ?? {}),
-          [action.payload.monthKey]: {
-            ...updated,
-            monthKey: action.payload.monthKey,
-            updatedAt: new Date().toISOString(),
-          },
+          [action.payload.monthKey]: savedSheet,
+        },
+      });
+    }
+
+    case 'APPLY_PLAID_TO_WORKSHEET': {
+      const savedSheet: MonthlyWorksheet = {
+        ...action.payload.sheet,
+        monthKey: action.payload.monthKey,
+        updatedAt: new Date().toISOString(),
+      };
+      const synced = syncSheetDerivedItems(data, savedSheet);
+      return withData({
+        ...data,
+        transactions: action.payload.transactions,
+        recurring: synced.recurring,
+        budgets: synced.budgets,
+        worksheets: {
+          ...(data.worksheets ?? {}),
+          [action.payload.monthKey]: savedSheet,
         },
       });
     }
@@ -824,6 +984,9 @@ export interface FinanceContextValue {
   ) => { added: number; updated: number };
   importBudgetLimitsFromWorksheet: (monthKey: string) => number;
   syncWorksheetDebtsToDebtTracker: (monthKey: string) => number;
+  applyPlaidTransactionsToWorksheet: (
+    monthKey: string
+  ) => { updatedCount: number; addedCount: number };
   exportBackupJSON: () => string;
   importBackupJSON: (jsonString: string) => BackupImportResult;
   setCurrency: (currency: string) => void;
@@ -853,6 +1016,8 @@ export const FinanceProvider: React.FC<{
 
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getMonthKey());
+  const selectedMonthRef = useRef<string>(selectedMonth);
+  selectedMonthRef.current = selectedMonth;
 
   const lastRevisionRef = useRef<number>(authDataRevision);
   const latestStateRef = useRef<InternalStoreState>(storeState);
@@ -1092,6 +1257,7 @@ export const FinanceProvider: React.FC<{
         paymentMethod: target.paymentMethod,
         notes: target.notes || `Regular bill (${target.frequency})`,
         recurringId: target.id,
+        sheetItemId: target.sheetItemId,
         depositMethod: target.type === 'income' ? target.depositMethod : undefined,
         receivedDate: target.type === 'income' ? loggedDate : undefined,
         clearingDays: target.type === 'income' ? target.clearingDays : undefined,
@@ -1200,12 +1366,21 @@ export const FinanceProvider: React.FC<{
 
       const nextTransactions = [...current.transactions];
       const newTxsToPrepend: Transaction[] = [];
+      const activeSheet =
+        current.worksheets?.[selectedMonthRef.current] ??
+        current.worksheets?.[getMonthKey()];
+      const activeSheetOptions = getBudgetSheetOptions(activeSheet);
 
       for (const rawTxIn of incomingTransactions) {
         const txIn = applyCategoryRulesToTransaction(rawTxIn, current.rules).tx;
         const mappedAccountId =
           (txIn.accountId && plaidAccountIdToLocalId.get(txIn.accountId)) ||
           txIn.accountId;
+        const matchedOption = txIn.sheetItemId
+          ? undefined
+          : matchPlaidTransactionToSheetOption(txIn, activeSheetOptions);
+        const resolvedSheetItemId =
+          txIn.sheetItemId || matchedOption?.sheetItemId;
 
         if (txIn.plaidTransactionId) {
           const existingIdx = nextTransactions.findIndex(
@@ -1216,6 +1391,7 @@ export const FinanceProvider: React.FC<{
             nextTransactions[existingIdx] = {
               ...existing,
               ...txIn,
+              sheetItemId: existing.sheetItemId || resolvedSheetItemId,
               amount: Math.abs(Number(txIn.amount) || 0),
               accountId: mappedAccountId,
               source: 'plaid',
@@ -1229,6 +1405,7 @@ export const FinanceProvider: React.FC<{
 
         newTxsToPrepend.push({
           ...txIn,
+          sheetItemId: resolvedSheetItemId,
           amount: Math.abs(Number(txIn.amount) || 0),
           accountId: mappedAccountId,
           source: txIn.source ?? 'plaid',
@@ -1674,6 +1851,160 @@ export const FinanceProvider: React.FC<{
     [dispatchAndPersist]
   );
 
+  const applyPlaidTransactionsToWorksheet = useCallback(
+    (monthKey: string): { updatedCount: number; addedCount: number } => {
+      const current = latestStateRef.current.data;
+      const monthPlaidTxs = current.transactions.filter(
+        (tx) => tx.source === 'plaid' && getMonthKey(tx.date) === monthKey
+      );
+      if (monthPlaidTxs.length === 0) {
+        return { updatedCount: 0, addedCount: 0 };
+      }
+
+      const baseSheet =
+        current.worksheets?.[monthKey] ?? createEmptyWorksheet(monthKey);
+      const options = getBudgetSheetOptions(baseSheet);
+      const optionById = new Map(options.map((opt) => [opt.sheetItemId, opt]));
+
+      const matchedTotals = new Map<string, number>();
+      const txAssignedId = new Map<string, string>();
+      const unmatchedGroups = new Map<
+        string,
+        {
+          name: string;
+          type: TransactionType;
+          amount: number;
+          txIds: string[];
+        }
+      >();
+
+      for (const tx of monthPlaidTxs) {
+        const normalizedExisting = tx.sheetItemId
+          ? tx.sheetItemId.replace(/^sheet-/, '')
+          : '';
+        const directMatch = normalizedExisting
+          ? optionById.get(normalizedExisting)
+          : undefined;
+        const matched =
+          directMatch ?? matchPlaidTransactionToSheetOption(tx, options);
+
+        if (matched) {
+          matchedTotals.set(
+            matched.sheetItemId,
+            Number(
+              ((matchedTotals.get(matched.sheetItemId) ?? 0) + tx.amount).toFixed(
+                2
+              )
+            )
+          );
+          txAssignedId.set(tx.id, matched.sheetItemId);
+        } else {
+          const label =
+            (tx.merchantName || tx.description || tx.category || '').trim() ||
+            (tx.type === 'income' ? 'Bank Deposit' : 'Bank Expense');
+          const key = `${tx.type}:${label.toLowerCase()}`;
+          const prevGroup = unmatchedGroups.get(key);
+          if (prevGroup) {
+            prevGroup.amount = Number((prevGroup.amount + tx.amount).toFixed(2));
+            prevGroup.txIds.push(tx.id);
+          } else {
+            unmatchedGroups.set(key, {
+              name: label,
+              type: tx.type,
+              amount: Number(tx.amount.toFixed(2)),
+              txIds: [tx.id],
+            });
+          }
+        }
+      }
+
+      let updatedCount = 0;
+      let addedCount = 0;
+
+      const nextIncomeSources = baseSheet.incomeSources.map((src) => {
+        const total = matchedTotals.get(`inc:${src.id}`);
+        if (total === undefined) return src;
+        updatedCount++;
+        return {
+          ...src,
+          amount: total,
+        };
+      });
+
+      const updateExpenseNodes = (items: SheetLineItem[]): SheetLineItem[] =>
+        items.map((item) => {
+          if (item.children && item.children.length > 0) {
+            return {
+              ...item,
+              children: updateExpenseNodes(item.children),
+            };
+          }
+          const total = matchedTotals.get(`exp:${item.id}`);
+          if (total === undefined) return item;
+          updatedCount++;
+          return {
+            ...item,
+            current: total,
+          };
+        });
+
+      const nextExpenses = updateExpenseNodes(baseSheet.expenses);
+
+      for (const group of unmatchedGroups.values()) {
+        if (group.type === 'income') {
+          const newId = generateId('inc');
+          nextIncomeSources.push({
+            id: newId,
+            name: group.name,
+            amount: group.amount,
+          });
+          for (const txId of group.txIds) {
+            txAssignedId.set(txId, `inc:${newId}`);
+          }
+          addedCount++;
+        } else {
+          const newId = generateId('item');
+          nextExpenses.push({
+            id: newId,
+            name: group.name,
+            current: group.amount,
+            future: group.amount,
+          });
+          for (const txId of group.txIds) {
+            txAssignedId.set(txId, `exp:${newId}`);
+          }
+          addedCount++;
+        }
+      }
+
+      const nextSheet: MonthlyWorksheet = {
+        ...baseSheet,
+        incomeSources: nextIncomeSources,
+        expenses: nextExpenses,
+        updatedAt: new Date().toISOString(),
+      };
+
+      const nextTransactions = current.transactions.map((tx) => {
+        const assigned = txAssignedId.get(tx.id);
+        return assigned && tx.sheetItemId !== assigned
+          ? { ...tx, sheetItemId: assigned }
+          : tx;
+      });
+
+      dispatchAndPersist({
+        type: 'APPLY_PLAID_TO_WORKSHEET',
+        payload: {
+          monthKey,
+          sheet: nextSheet,
+          transactions: nextTransactions,
+        },
+      });
+
+      return { updatedCount, addedCount };
+    },
+    [dispatchAndPersist]
+  );
+
   const exportBackupJSON = useCallback((): string => {
     return JSON.stringify(
       {
@@ -1799,6 +2130,7 @@ export const FinanceProvider: React.FC<{
       syncWorksheetToTransactions,
       importBudgetLimitsFromWorksheet,
       syncWorksheetDebtsToDebtTracker,
+      applyPlaidTransactionsToWorksheet,
       exportBackupJSON,
       importBackupJSON,
       setCurrency,
@@ -1847,6 +2179,7 @@ export const FinanceProvider: React.FC<{
       syncWorksheetToTransactions,
       importBudgetLimitsFromWorksheet,
       syncWorksheetDebtsToDebtTracker,
+      applyPlaidTransactionsToWorksheet,
       exportBackupJSON,
       importBackupJSON,
       setCurrency,
