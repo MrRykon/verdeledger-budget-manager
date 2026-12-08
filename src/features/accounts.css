@@ -4,6 +4,13 @@
   display: flex;
   flex-direction: column;
   gap: 20px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.accounts-page > .card {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .accounts-cards-grid {
@@ -115,4 +122,20 @@
 
 .bank-setup-url-row .input {
   max-width: 320px;
+  width: 100%;
+}
+
+@media (max-width: 600px) {
+  .accounts-cards-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .account-card-top {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .bank-setup-url-row .input {
+    max-width: 100%;
+  }
 }

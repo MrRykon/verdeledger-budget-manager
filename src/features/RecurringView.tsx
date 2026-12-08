@@ -17,6 +17,7 @@ import type {
   NewRecurringInput,
   RecurringFrequency,
   RecurringItem,
+  SheetPeriodOption,
   TransactionType,
 } from '../types/finance';
 import {
@@ -30,8 +31,14 @@ import {
   getDepositMethodLabel,
   getExpenseCategories,
   getIncomeCategories,
+  getNextPaycheckAndWarnings,
 } from '../utils/finance';
 import { formatCurrency, formatDate, getTodayISO } from '../utils/format';
+import {
+  getBudgetSheetOptions,
+  getSheetPeriodChoices,
+  resolveBudgetSheetOptionForPeriod,
+} from '../utils/worksheet';
 
 const FREQUENCY_LABELS: Record<RecurringFrequency, string> = {
   weekly: 'Every week',
@@ -53,6 +60,8 @@ interface RecurringFormState {
   clearingDays: string;
   isActive: boolean;
   notes: string;
+  sheetItemId: string;
+  sheetPeriod: SheetPeriodOption;
 }
 
 function makeRecurringForm(
@@ -73,6 +82,8 @@ function makeRecurringForm(
       clearingDays: String(item.clearingDays ?? getDefaultClearingDays(dm)),
       isActive: item.isActive,
       notes: item.notes ?? '',
+      sheetItemId: item.sheetItemId ? item.sheetItemId.replace(/^sheet-/, '') : '',
+      sheetPeriod: item.sheetPeriod ?? 'full',
     };
   }
   return {
@@ -89,6 +100,8 @@ function makeRecurringForm(
     clearingDays: '0',
     isActive: true,
     notes: '',
+    sheetItemId: '',
+    sheetPeriod: 'full',
   };
 }
 
@@ -96,6 +109,8 @@ export const RecurringView: React.FC = () => {
   const {
     recurring,
     accounts,
+    worksheets,
+    selectedMonth,
     customExpenseCategories,
     customIncomeCategories,
     currency,
@@ -135,6 +150,24 @@ export const RecurringView: React.FC = () => {
     [accounts, recurring]
   );
 
+  const paycheckStatus = useMemo(
+    () => getNextPaycheckAndWarnings(recurring),
+    [recurring]
+  );
+
+  const activeSheet = worksheets[selectedMonth];
+  const sheetOptionsForType = useMemo(
+    () => getBudgetSheetOptions(activeSheet, form.type),
+    [activeSheet, form.type]
+  );
+  const sheetPeriodChoices = useMemo(
+    () =>
+      form.sheetItemId
+        ? getSheetPeriodChoices(activeSheet, form.sheetItemId, form.frequency)
+        : [],
+    [activeSheet, form.sheetItemId, form.frequency]
+  );
+
   const visibleItems = useMemo(() => {
     return recurring
       .filter((item) => (typeFilter === 'all' ? true : item.type === typeFilter))
@@ -165,7 +198,86 @@ export const RecurringView: React.FC = () => {
     const category = valid.includes(form.category)
       ? form.category
       : valid[0] ?? 'Other';
-    setForm((prev) => ({ ...prev, type: nextType, category }));
+    setForm((prev) => ({
+      ...prev,
+      type: nextType,
+      category,
+      sheetItemId: '',
+      sheetPeriod: 'full',
+    }));
+  };
+
+  const applySheetPull = (
+    targetSheetItemId: string,
+    targetPeriod: SheetPeriodOption
+  ) => {
+    if (!targetSheetItemId) {
+      setForm((prev) => ({
+        ...prev,
+        sheetItemId: '',
+        sheetPeriod: 'full',
+      }));
+      return;
+    }
+    const opt = sheetOptionsForType.find(
+      (o) => o.sheetItemId === targetSheetItemId
+    );
+    const resolved = resolveBudgetSheetOptionForPeriod(
+      activeSheet,
+      targetSheetItemId,
+      targetPeriod
+    );
+    setForm((prev) => ({
+      ...prev,
+      sheetItemId: targetSheetItemId,
+      sheetPeriod: targetPeriod,
+      name: prev.name.trim() ? prev.name : opt?.name ?? prev.name,
+      category: opt?.category || prev.category,
+      amount:
+        resolved !== null && resolved > 0 ? String(resolved) : prev.amount,
+      depositMethod: opt?.depositMethod ?? prev.depositMethod,
+      clearingDays:
+        opt?.clearingDays !== undefined
+          ? String(opt.clearingDays)
+          : prev.clearingDays,
+      nextDueDate: opt?.receivedDate || prev.nextDueDate,
+    }));
+  };
+
+  const handleSelectSheetSource = (nextSheetItemId: string) => {
+    if (!nextSheetItemId) {
+      setForm((prev) => ({ ...prev, sheetItemId: '', sheetPeriod: 'full' }));
+      return;
+    }
+    const choices = getSheetPeriodChoices(
+      activeSheet,
+      nextSheetItemId,
+      form.frequency
+    );
+    const defaultPeriod = choices[0]?.period ?? 'full';
+    const opt = sheetOptionsForType.find(
+      (o) => o.sheetItemId === nextSheetItemId
+    );
+    const resolved = resolveBudgetSheetOptionForPeriod(
+      activeSheet,
+      nextSheetItemId,
+      defaultPeriod
+    );
+    setForm((prev) => ({
+      ...prev,
+      sheetItemId: nextSheetItemId,
+      sheetPeriod: defaultPeriod,
+      name: opt?.name || prev.name,
+      category: opt?.category || prev.category,
+      amount:
+        resolved !== null && resolved > 0 ? String(resolved) : prev.amount,
+      depositMethod: opt?.depositMethod ?? prev.depositMethod,
+      clearingDays:
+        opt?.clearingDays !== undefined
+          ? String(opt.clearingDays)
+          : prev.clearingDays,
+      nextDueDate: opt?.receivedDate || prev.nextDueDate,
+    }));
   };
 
   const handleSave = (e: React.FormEvent) => {
@@ -198,6 +310,8 @@ export const RecurringView: React.FC = () => {
           : undefined,
       isActive: form.isActive,
       notes: form.notes.trim() || undefined,
+      sheetItemId: form.sheetItemId || undefined,
+      sheetPeriod: form.sheetItemId ? form.sheetPeriod : undefined,
     };
 
     if (editingItem) {
@@ -369,6 +483,46 @@ export const RecurringView: React.FC = () => {
               </div>
             </>
           )}
+        </div>
+      )}
+
+      {recurring.length > 0 && (
+        <div className="card rec-timeline-strip">
+          <div className="rec-timeline-header">
+            <strong>Monthly Payday &amp; Bill Timeline</strong>
+            {paycheckStatus.nextPaycheck && (
+              <span className="badge badge-success">
+                Next payday: {paycheckStatus.nextPaycheck.name} (
+                {formatDate(paycheckStatus.nextPaycheck.nextDueDate)}
+                {paycheckStatus.availableDate &&
+                paycheckStatus.availableDate !==
+                  paycheckStatus.nextPaycheck.nextDueDate
+                  ? ` → Clears ${formatDate(paycheckStatus.availableDate)}`
+                  : ''}
+                )
+              </span>
+            )}
+          </div>
+          <div className="rec-timeline-items">
+            {recurring
+              .filter((r) => r.isActive)
+              .sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate))
+              .slice(0, 6)
+              .map((r) => (
+                <div key={`tl-${r.id}`} className="rec-timeline-pill">
+                  <span className="rec-timeline-date">
+                    {formatDate(r.nextDueDate)}
+                  </span>
+                  <span className="rec-timeline-name">
+                    {r.name} ({r.type === 'income' ? 'Paycheck' : 'Bill'})
+                  </span>
+                  <span className={`tx-amount ${r.type}`}>
+                    {r.type === 'income' ? '+' : '-'}
+                    {formatCurrency(r.amount, currency)}
+                  </span>
+                </div>
+              ))}
+          </div>
         </div>
       )}
 
@@ -599,6 +753,62 @@ export const RecurringView: React.FC = () => {
             {formError && <div className="form-error">{formError}</div>}
 
             <div className="feature-form-grid">
+              {sheetOptionsForType.length > 0 && (
+                <div className="form-field form-field-full rec-sheet-pull-box">
+                  <label className="form-label" htmlFor="rec-sheet-item">
+                    Pull Amount from Budget Sheet
+                  </label>
+                  <select
+                    id="rec-sheet-item"
+                    className="select"
+                    value={form.sheetItemId}
+                    onChange={(e) => handleSelectSheetSource(e.target.value)}
+                  >
+                    <option value="">Custom (manual amount)</option>
+                    {sheetOptionsForType.map((opt) => (
+                      <option key={opt.sheetItemId} value={opt.sheetItemId}>
+                        {opt.label}
+                        {opt.amount > 0
+                          ? ` — ${formatCurrency(opt.amount, currency)}/mo`
+                          : ''}
+                      </option>
+                    ))}
+                  </select>
+
+                  {form.sheetItemId && sheetPeriodChoices.length > 0 && (
+                    <div className="rec-period-picker">
+                      <div className="rec-period-choices">
+                        {sheetPeriodChoices.map((choice) => (
+                          <button
+                            key={choice.period}
+                            type="button"
+                            className={`btn btn-sm ${
+                              form.sheetPeriod === choice.period
+                                ? 'btn-primary'
+                                : 'btn-secondary'
+                            }`}
+                            onClick={() =>
+                              applySheetPull(form.sheetItemId, choice.period)
+                            }
+                          >
+                            {choice.label}: {formatCurrency(choice.amount, currency)}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() =>
+                          applySheetPull(form.sheetItemId, form.sheetPeriod)
+                        }
+                      >
+                        Use Amount
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="form-field form-field-full">
                 <label className="form-label" htmlFor="rec-name">
                   Name

@@ -1820,3 +1820,98 @@ export function matchPlaidTransactionToSheetOption(
 
   return bestScore >= 28 ? bestOption : null;
 }
+
+export function calculateDailySafeSpend(
+  availableLeftOver: number,
+  monthKey: string,
+  refDate: Date = new Date()
+): { dailyAmount: number; daysRemaining: number; isCurrentMonth: boolean } {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey.trim());
+  const year = match ? Number(match[1]) : refDate.getFullYear();
+  const month = match ? Number(match[2]) : refDate.getMonth() + 1;
+  const totalDaysInMonth = Math.max(1, new Date(year, month, 0).getDate());
+  const currentMonthKey = getMonthKey(refDate);
+  const isCurrentMonth = monthKey === currentMonthKey;
+
+  const daysRemaining = isCurrentMonth
+    ? Math.max(1, totalDaysInMonth - refDate.getDate() + 1)
+    : totalDaysInMonth;
+
+  const dailyAmount =
+    availableLeftOver > 0
+      ? Number((availableLeftOver / daysRemaining).toFixed(2))
+      : 0;
+
+  return {
+    dailyAmount,
+    daysRemaining,
+    isCurrentMonth,
+  };
+}
+
+export function getNextPaycheckAndWarnings(
+  recurring: RecurringItem[],
+  asOfDate: string = getTodayISO()
+): {
+  nextPaycheck: RecurringItem | null;
+  daysUntilPaycheck: number | null;
+  availableDate: string | null;
+  daysUntilAvailable: number | null;
+  billsBeforePaycheck: RecurringItem[];
+  billsBeforePaycheckTotal: number;
+} {
+  const activeIncomes = recurring
+    .filter((r) => r.isActive && r.type === 'income')
+    .sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate));
+
+  if (activeIncomes.length === 0) {
+    return {
+      nextPaycheck: null,
+      daysUntilPaycheck: null,
+      availableDate: null,
+      daysUntilAvailable: null,
+      billsBeforePaycheck: [],
+      billsBeforePaycheckTotal: 0,
+    };
+  }
+
+  const upcomingIncome =
+    activeIncomes.find((r) => r.nextDueDate >= asOfDate) ?? activeIncomes[0];
+
+  const effectiveAvailableDate =
+    upcomingIncome.availableDate &&
+    upcomingIncome.availableDate >= upcomingIncome.nextDueDate
+      ? upcomingIncome.availableDate
+      : upcomingIncome.clearingDays !== undefined
+      ? calculateAvailableDate(
+          upcomingIncome.nextDueDate,
+          upcomingIncome.clearingDays
+        )
+      : upcomingIncome.nextDueDate;
+
+  const daysUntilPaycheck = diffDaysYMD(upcomingIncome.nextDueDate, asOfDate);
+  const daysUntilAvailable = diffDaysYMD(effectiveAvailableDate, asOfDate);
+
+  const billsBeforePaycheck = recurring
+    .filter(
+      (r) =>
+        r.isActive &&
+        r.type === 'expense' &&
+        r.nextDueDate >= asOfDate &&
+        r.nextDueDate < effectiveAvailableDate
+    )
+    .sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate));
+
+  const billsBeforePaycheckTotal = Number(
+    billsBeforePaycheck.reduce((sum, b) => sum + b.amount, 0).toFixed(2)
+  );
+
+  return {
+    nextPaycheck: upcomingIncome,
+    daysUntilPaycheck,
+    availableDate: effectiveAvailableDate,
+    daysUntilAvailable,
+    billsBeforePaycheck,
+    billsBeforePaycheckTotal,
+  };
+}

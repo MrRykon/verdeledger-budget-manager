@@ -157,6 +157,8 @@ export const WorksheetView: React.FC = () => {
     transactions,
     selectedMonth,
     setSelectedMonth,
+    showPlanned,
+    setShowPlanned,
     lastSavedAt,
     currency,
     saveWorksheet,
@@ -516,21 +518,23 @@ export const WorksheetView: React.FC = () => {
               />
             )}
           </td>
-          <td className="ws-num-col">
-            {hasChildren ? (
-              <div className="ws-autosum-cell">
-                <span>{formatCurrency(totals.future, currency)}</span>
-              </div>
-            ) : (
-              <SheetNumberInput
-                value={item.future}
-                ariaLabel={`${item.name} Planned`}
-                onCommit={(val) =>
-                  updateLineItem(section, item.id, { future: val })
-                }
-              />
-            )}
-          </td>
+          {showPlanned && (
+            <td className="ws-num-col">
+              {hasChildren ? (
+                <div className="ws-autosum-cell">
+                  <span>{formatCurrency(totals.future, currency)}</span>
+                </div>
+              ) : (
+                <SheetNumberInput
+                  value={item.future}
+                  ariaLabel={`${item.name} Planned`}
+                  onCommit={(val) =>
+                    updateLineItem(section, item.id, { future: val })
+                  }
+                />
+              )}
+            </td>
+          )}
           <td className="ws-actions-col">
             <div className="row-actions">
               <button
@@ -574,9 +578,9 @@ export const WorksheetView: React.FC = () => {
             </span>
           </div>
           <p className="feature-subtitle">
-            Start here — every income, bill, and subscription you enter
-            automatically updates Home, Money Log options, Monthly Limits,
-            Regular Bills, and Charts (Debts stay separate).
+            Start here — every income, bill, subscription, and debt payment you
+            enter automatically updates Home, Money Log options, Monthly Limits,
+            Regular Bills, Debts, and Charts.
           </p>
         </div>
 
@@ -616,13 +620,26 @@ export const WorksheetView: React.FC = () => {
 
           <button
             type="button"
-            className="btn btn-secondary btn-sm"
-            disabled={isSheetEmpty}
-            onClick={handlePromoteFuture}
+            className={`btn btn-sm ${
+              showPlanned ? 'btn-primary' : 'btn-secondary'
+            }`}
+            aria-pressed={showPlanned}
+            onClick={() => setShowPlanned(!showPlanned)}
           >
-            <ArrowRightLeft size={15} />
-            Use Planned as Today
+            {showPlanned ? 'Hide Planned' : 'Show Planned'}
           </button>
+
+          {showPlanned && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={isSheetEmpty}
+              onClick={handlePromoteFuture}
+            >
+              <ArrowRightLeft size={15} />
+              Use Planned as Today
+            </button>
+          )}
 
           <button
             type="button"
@@ -1025,14 +1042,19 @@ export const WorksheetView: React.FC = () => {
           </div>
         </div>
 
-        {/* Overview (Today vs Planned) Card */}
+        {/* Overview Card */}
         <div className="card">
           <div className="ws-card-header">
             <div>
-              <h3 className="ws-card-title">Monthly Overview (Today vs. Planned)</h3>
+              <h3 className="ws-card-title">
+                {showPlanned
+                  ? 'Monthly Overview (Today vs. Planned)'
+                  : 'Monthly Overview'}
+              </h3>
               <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                Today shows what you spend now. Planned lets you test changes
-                before making them.
+                {showPlanned
+                  ? 'Today shows what you spend now. Planned lets you test changes before making them.'
+                  : 'Live totals from your Income Sources, Debts, and Expenses. Click Show Planned above anytime to model changes.'}
               </p>
             </div>
           </div>
@@ -1043,7 +1065,7 @@ export const WorksheetView: React.FC = () => {
                 <tr>
                   <th>Item</th>
                   <th className="ws-num-col">Today</th>
-                  <th className="ws-num-col">Planned</th>
+                  {showPlanned && <th className="ws-num-col">Planned</th>}
                 </tr>
               </thead>
               <tbody>
@@ -1052,48 +1074,33 @@ export const WorksheetView: React.FC = () => {
                   <td className="ws-num-col">
                     {formatCurrency(summary.totalIncome, currency)}
                   </td>
-                  <td className="ws-num-col">
-                    {formatCurrency(summary.totalIncome, currency)}
-                  </td>
+                  {showPlanned && (
+                    <td className="ws-num-col">
+                      {formatCurrency(summary.totalIncome, currency)}
+                    </td>
+                  )}
                 </tr>
                 <tr>
                   <td>Debts (Total)</td>
                   <td className="ws-num-col">
                     {formatCurrency(summary.totalDebtsCurrent, currency)}
                   </td>
-                  <td className="ws-num-col">
-                    {formatCurrency(summary.totalDebtsFuture, currency)}
-                  </td>
-                </tr>
-                <tr>
-                  <td>Taxes</td>
-                  <td className="ws-num-col">
-                    <SheetNumberInput
-                      value={sheet.taxesCurrent}
-                      ariaLabel="Taxes Today"
-                      onCommit={(val) =>
-                        commitSheet((prev) => ({ ...prev, taxesCurrent: val }))
-                      }
-                    />
-                  </td>
-                  <td className="ws-num-col">
-                    <SheetNumberInput
-                      value={sheet.taxesFuture}
-                      ariaLabel="Taxes Planned"
-                      onCommit={(val) =>
-                        commitSheet((prev) => ({ ...prev, taxesFuture: val }))
-                      }
-                    />
-                  </td>
+                  {showPlanned && (
+                    <td className="ws-num-col">
+                      {formatCurrency(summary.totalDebtsFuture, currency)}
+                    </td>
+                  )}
                 </tr>
                 <tr>
                   <td>Expenses (Total)</td>
                   <td className="ws-num-col">
                     {formatCurrency(summary.totalExpensesCurrent, currency)}
                   </td>
-                  <td className="ws-num-col">
-                    {formatCurrency(summary.totalExpensesFuture, currency)}
-                  </td>
+                  {showPlanned && (
+                    <td className="ws-num-col">
+                      {formatCurrency(summary.totalExpensesFuture, currency)}
+                    </td>
+                  )}
                 </tr>
               </tbody>
               <tfoot>
@@ -1108,15 +1115,17 @@ export const WorksheetView: React.FC = () => {
                   >
                     {formatCurrency(summary.differenceCurrent, currency)}
                   </td>
-                  <td
-                    className={`ws-num-col ${
-                      summary.differenceFuture >= 0
-                        ? 'ws-diff-positive'
-                        : 'ws-diff-negative'
-                    }`}
-                  >
-                    {formatCurrency(summary.differenceFuture, currency)}
-                  </td>
+                  {showPlanned && (
+                    <td
+                      className={`ws-num-col ${
+                        summary.differenceFuture >= 0
+                          ? 'ws-diff-positive'
+                          : 'ws-diff-negative'
+                      }`}
+                    >
+                      {formatCurrency(summary.differenceFuture, currency)}
+                    </td>
+                  )}
                 </tr>
               </tfoot>
             </table>
@@ -1150,14 +1159,17 @@ export const WorksheetView: React.FC = () => {
               <tr>
                 <th>Category</th>
                 <th className="ws-num-col">Today</th>
-                <th className="ws-num-col">Planned</th>
+                {showPlanned && <th className="ws-num-col">Planned</th>}
                 <th className="ws-actions-col">Actions</th>
               </tr>
             </thead>
             <tbody>
               {sheet.expenses.length === 0 ? (
                 <tr>
-                  <td colSpan={4} style={{ color: 'var(--text-muted)' }}>
+                  <td
+                    colSpan={showPlanned ? 4 : 3}
+                    style={{ color: 'var(--text-muted)' }}
+                  >
                     No expense rows yet. Click "Add Expense Row" or "Load Starter
                     Categories ($0)".
                   </td>
@@ -1172,9 +1184,11 @@ export const WorksheetView: React.FC = () => {
                 <td className="ws-num-col">
                   {formatCurrency(summary.totalExpensesCurrent, currency)}
                 </td>
-                <td className="ws-num-col">
-                  {formatCurrency(summary.totalExpensesFuture, currency)}
-                </td>
+                {showPlanned && (
+                  <td className="ws-num-col">
+                    {formatCurrency(summary.totalExpensesFuture, currency)}
+                  </td>
+                )}
                 <td></td>
               </tr>
             </tfoot>
@@ -1188,8 +1202,8 @@ export const WorksheetView: React.FC = () => {
           <div>
             <h3 className="ws-card-title">Monthly Debt Payments</h3>
             <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-              These numbers automatically feed into Debts in your Monthly
-              Overview above.
+              These monthly payments sync automatically with Goals &amp; Debts
+              and feed into your Monthly Overview above.
             </span>
           </div>
           <button
@@ -1208,14 +1222,17 @@ export const WorksheetView: React.FC = () => {
               <tr>
                 <th>Debt</th>
                 <th className="ws-num-col">Today</th>
-                <th className="ws-num-col">Planned</th>
+                {showPlanned && <th className="ws-num-col">Planned</th>}
                 <th className="ws-actions-col">Actions</th>
               </tr>
             </thead>
             <tbody>
               {sheet.debts.length === 0 ? (
                 <tr>
-                  <td colSpan={4} style={{ color: 'var(--text-muted)' }}>
+                  <td
+                    colSpan={showPlanned ? 4 : 3}
+                    style={{ color: 'var(--text-muted)' }}
+                  >
                     No debt rows yet ($0.00).
                   </td>
                 </tr>
@@ -1229,9 +1246,11 @@ export const WorksheetView: React.FC = () => {
                 <td className="ws-num-col">
                   {formatCurrency(summary.totalDebtsCurrent, currency)}
                 </td>
-                <td className="ws-num-col">
-                  {formatCurrency(summary.totalDebtsFuture, currency)}
-                </td>
+                {showPlanned && (
+                  <td className="ws-num-col">
+                    {formatCurrency(summary.totalDebtsFuture, currency)}
+                  </td>
+                )}
                 <td></td>
               </tr>
             </tfoot>

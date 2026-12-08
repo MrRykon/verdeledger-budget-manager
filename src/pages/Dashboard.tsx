@@ -1,8 +1,10 @@
 import { useMemo } from 'react';
 import {
+  AlertTriangle,
   ArrowDownRight,
   ArrowRight,
   ArrowUpRight,
+  CalendarClock,
   Clock,
   FileSpreadsheet,
   Landmark,
@@ -20,6 +22,7 @@ import { useFinance } from '../store/FinanceContext';
 import type { ActiveTab } from '../types/finance';
 import {
   calculateCashAvailability,
+  calculateDailySafeSpend,
   calculateGoalProgress,
   calculateNetWorth,
   calculateUnifiedCategoryBreakdown,
@@ -28,6 +31,7 @@ import {
   filterAndSortTransactions,
   getCategoryColor,
   getDepositMethodLabel,
+  getNextPaycheckAndWarnings,
   getRecentMonthKeys,
 } from '../utils/finance';
 import {
@@ -56,9 +60,11 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
     goals,
     accounts,
     debts,
+    recurring,
     worksheets,
     selectedMonth,
     setSelectedMonth,
+    showPlanned,
     currency,
   } = useFinance();
 
@@ -80,6 +86,20 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
   const cashAvailability = useMemo(
     () => calculateCashAvailability(state, selectedMonth),
     [state, selectedMonth]
+  );
+
+  const dailySafeSpend = useMemo(
+    () =>
+      calculateDailySafeSpend(
+        cashAvailability.availableLeftOver,
+        selectedMonth
+      ),
+    [cashAvailability.availableLeftOver, selectedMonth]
+  );
+
+  const paycheckInfo = useMemo(
+    () => getNextPaycheckAndWarnings(recurring),
+    [recurring]
   );
 
   const trends = useMemo(
@@ -140,9 +160,9 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
       };
     });
     return [...expRows, ...debtRows]
-      .filter((row) => row.current > 0 || row.future > 0)
+      .filter((row) => row.current > 0 || (showPlanned && row.future > 0))
       .slice(0, 5);
-  }, [activeWorksheet]);
+  }, [activeWorksheet, showPlanned]);
 
   const hasVisualData =
     summary.income > 0 ||
@@ -160,7 +180,7 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
     summary.fromSheetExpenses > 0 && summary.fromLedgerExpenses > 0
       ? `Includes Budget Sheet (${formatCurrency(summary.fromSheetExpenses, currency)}) + Money Log (${formatCurrency(summary.fromLedgerExpenses, currency)})`
       : summary.fromSheetExpenses > 0
-        ? 'From your Budget Sheet (expenses, debts & taxes)'
+        ? 'From your Budget Sheet (expenses & debt payments)'
         : summary.transactionCount === 0
           ? 'No spending recorded yet this month'
           : `${summary.transactionCount} entries logged this month`;
@@ -186,8 +206,8 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
             Hi, {activeUser?.displayName || 'there'}
           </h2>
           <p className="section-subtitle" style={{ fontSize: 14 }}>
-            Your Budget Sheet drives Home, Money Log options, Monthly Limits, Regular Bills, and Charts for{' '}
-            {formatMonthLabel(selectedMonth)} (Debts stay separate).
+            Your Budget Sheet updates Home, Money Log, Monthly Limits, Regular Bills, Debts, and Charts for{' '}
+            {formatMonthLabel(selectedMonth)}.
           </p>
         </div>
 
@@ -232,7 +252,7 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
         </div>
       </div>
 
-      {/* 3 Big Summary Cards (Live Connected: Budget Sheet + Money Log) */}
+      {/* 3 Big Summary Cards */}
       <div className="kpi-grid">
         <Card className="kpi-card">
           <div className="kpi-top">
@@ -335,13 +355,120 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
               </Badge>
             </div>
           )}
+          {cashAvailability.availableLeftOver > 0 &&
+            dailySafeSpend.daysRemaining > 0 && (
+              <div
+                style={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: 'var(--primary)',
+                }}
+              >
+                About{' '}
+                <span className="tabular-nums">
+                  {formatCurrency(dailySafeSpend.dailyAmount, currency)}/day
+                </span>{' '}
+                safe to spend for the next {dailySafeSpend.daysRemaining}{' '}
+                {dailySafeSpend.daysRemaining === 1 ? 'day' : 'days'}
+              </div>
+            )}
           <div className="kpi-meta">
             <span>{leftOverMessage}</span>
           </div>
         </Card>
       </div>
 
-      {/* Checks Clearing Soon Card (only shown when checks are still clearing) */}
+      {/* Next Paycheck & Bill Timing Banner */}
+      {paycheckInfo.nextPaycheck && (
+        <Card>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 12,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div
+                className="kpi-icon"
+                style={{
+                  backgroundColor: 'var(--primary-soft)',
+                  color: 'var(--primary)',
+                }}
+              >
+                <CalendarClock size={18} />
+              </div>
+              <div>
+                <div style={{ fontSize: 14, fontWeight: 700 }}>
+                  Next paycheck: {paycheckInfo.nextPaycheck.name} (
+                  <span className="tabular-nums">
+                    {formatCurrency(paycheckInfo.nextPaycheck.amount, currency)}
+                  </span>
+                  )
+                </div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                  Arrives {formatDate(paycheckInfo.nextPaycheck.nextDueDate)}
+                  {paycheckInfo.availableDate &&
+                  paycheckInfo.availableDate >
+                    paycheckInfo.nextPaycheck.nextDueDate
+                    ? ` · Money available ${formatDate(paycheckInfo.availableDate)}`
+                    : ''}
+                </div>
+              </div>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
+              {paycheckInfo.daysUntilPaycheck !== null && (
+                <Badge tone="primary">
+                  {paycheckInfo.daysUntilPaycheck <= 0
+                    ? 'Due today'
+                    : paycheckInfo.daysUntilPaycheck === 1
+                      ? 'In 1 day'
+                      : `In ${paycheckInfo.daysUntilPaycheck} days`}
+                </Badge>
+              )}
+              {paycheckInfo.billsBeforePaycheck.length > 0 && (
+                <Badge tone="warning">
+                  <AlertTriangle size={12} />
+                  {paycheckInfo.billsBeforePaycheck.length}{' '}
+                  {paycheckInfo.billsBeforePaycheck.length === 1
+                    ? 'bill'
+                    : 'bills'}{' '}
+                  (
+                  <span className="tabular-nums">
+                    {formatCurrency(
+                      paycheckInfo.billsBeforePaycheckTotal,
+                      currency
+                    )}
+                  </span>
+                  ) due before paycheck clears
+                </Badge>
+              )}
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm no-print"
+                onClick={() =>
+                  onNavigate('transactions', { moneyLogSubTab: 'bills' })
+                }
+              >
+                <span>View Bills</span>
+                <ArrowRight size={14} />
+              </button>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {/* Checks Clearing Soon Card */}
       {cashAvailability.pendingChecks.length > 0 && (
         <Card>
           <div className="section-header" style={{ marginBottom: 12 }}>
@@ -409,7 +536,7 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
             <div>
               <h3 className="section-title">3 Easy Steps to Get Started</h3>
               <p className="section-subtitle">
-                Start with your Budget Sheet — it updates Home, Money Log choices, Limits, Bills, and Charts automatically (while Debts stay independent).
+                Start with your Budget Sheet — it updates Home, Money Log choices, Limits, Regular Bills, Debts, and Charts automatically.
               </p>
             </div>
             <Badge tone="primary">Getting Started</Badge>
@@ -424,7 +551,7 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
               <Badge tone="primary">Step 1</Badge>
               <strong style={{ fontSize: 15 }}>Start in your Budget Sheet</strong>
               <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-                Enter your income, bills, and subscriptions once to power your whole budget.
+                Enter your income, bills, and debt payments once to power your whole budget.
               </span>
             </button>
 
@@ -434,9 +561,9 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
               onClick={onQuickAdd}
             >
               <Badge tone="success">Step 2</Badge>
-              <strong style={{ fontSize: 15 }}>Add your first expense or income</strong>
+              <strong style={{ fontSize: 15 }}>Add everyday spending</strong>
               <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-                Record a paycheck, grocery trip, or bill in just a few seconds.
+                Log coffee, groceries, or extra income outside your Budget Sheet in seconds.
               </span>
             </button>
 
@@ -471,7 +598,9 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
                   Your Budget Sheet ({formatMonthLabel(selectedMonth)})
                 </h3>
                 <p className="section-subtitle">
-                  Live numbers from your Budget Sheet — Today vs. Planned
+                  {showPlanned
+                    ? 'Live numbers from your Budget Sheet — Today vs. Planned'
+                    : 'Live numbers from your Budget Sheet'}
                 </p>
               </div>
             </div>
@@ -522,7 +651,7 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
               style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}
             >
               <span style={{ fontSize: 13, color: 'var(--text-muted)', fontWeight: 600 }}>
-                Left Over (Today)
+                {showPlanned ? 'Left Over (Today)' : 'Money Left Over'}
               </span>
               <strong
                 className="tabular-nums"
@@ -539,27 +668,29 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
               </strong>
             </div>
 
-            <div
-              className="list-row"
-              style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}
-            >
-              <span style={{ fontSize: 13, color: 'var(--text-muted)', fontWeight: 600 }}>
-                Left Over (Planned)
-              </span>
-              <strong
-                className="tabular-nums"
-                style={{
-                  fontSize: 18,
-                  color:
-                    worksheetSummary.differenceFuture >= 0
-                      ? 'var(--success)'
-                      : 'var(--danger)',
-                }}
+            {showPlanned && (
+              <div
+                className="list-row"
+                style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}
               >
-                {worksheetSummary.differenceFuture >= 0 ? '+' : ''}
-                {formatCurrency(worksheetSummary.differenceFuture, currency)}
-              </strong>
-            </div>
+                <span style={{ fontSize: 13, color: 'var(--text-muted)', fontWeight: 600 }}>
+                  Left Over (Planned)
+                </span>
+                <strong
+                  className="tabular-nums"
+                  style={{
+                    fontSize: 18,
+                    color:
+                      worksheetSummary.differenceFuture >= 0
+                        ? 'var(--success)'
+                        : 'var(--danger)',
+                  }}
+                >
+                  {worksheetSummary.differenceFuture >= 0 ? '+' : ''}
+                  {formatCurrency(worksheetSummary.differenceFuture, currency)}
+                </strong>
+              </div>
+            )}
           </div>
 
           {topSheetItems.length > 0 && (
@@ -572,11 +703,14 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
                   </div>
                   <div className="tabular-nums" style={{ fontSize: 13 }}>
                     <span>
-                      Today: <strong>{formatCurrency(row.current, currency)}</strong>
+                      {showPlanned ? 'Today: ' : ''}
+                      <strong>{formatCurrency(row.current, currency)}</strong>
                     </span>
-                    <span style={{ color: 'var(--text-muted)', marginLeft: 12 }}>
-                      Planned: {formatCurrency(row.future, currency)}
-                    </span>
+                    {showPlanned && (
+                      <span style={{ color: 'var(--text-muted)', marginLeft: 12 }}>
+                        Planned: {formatCurrency(row.future, currency)}
+                      </span>
+                    )}
                   </div>
                 </div>
               ))}
@@ -585,7 +719,7 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
         </Card>
       )}
 
-      {/* Monthly Visuals Row (shown whenever the user has income or spending) */}
+      {/* Monthly Visuals Row */}
       {hasVisualData && (
         <div className="dashboard-grid-2">
           <Card>
@@ -630,7 +764,7 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
         </div>
       )}
 
-      {/* My Balances Summary Card (when user has accounts or debts) */}
+      {/* My Balances Summary Card */}
       {(accounts.length > 0 || debts.length > 0) && (
         <Card>
           <div className="section-header" style={{ marginBottom: 12 }}>
@@ -646,7 +780,8 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
                   <h3 className="section-title">My Balances</h3>
                   {accounts.some((a) => a.source === 'plaid') && (
                     <Badge tone="primary">
-                      Bank Synced (Plaid · {accounts.filter((a) => a.source === 'plaid').length})
+                      Bank Synced (Plaid &middot;{' '}
+                      {accounts.filter((a) => a.source === 'plaid').length})
                     </Badge>
                   )}
                 </div>

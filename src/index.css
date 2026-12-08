@@ -63,6 +63,9 @@ html,
 body {
   margin: 0;
   padding: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  -webkit-text-size-adjust: 100%;
   background-color: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
@@ -105,6 +108,21 @@ a {
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Privacy Mode: blurs monetary values cleanly in public */
+[data-privacy='true'] .tabular-nums {
+  filter: blur(6px);
+  user-select: none;
+  transition: filter 0.15s ease;
+}
+
+@media (max-width: 640px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
 }
 
 .sr-only {

@@ -317,10 +317,10 @@ describe('v6 Connected Tracking, Instant Auto-Save & Manual Balance Sync', () =>
       fireEvent.change(cardInput, { target: { value: '300' } });
       fireEvent.blur(cardInput);
 
-      const taxInput = screen.getByLabelText('Taxes Today');
-      fireEvent.focus(taxInput);
-      fireEvent.change(taxInput, { target: { value: '400' } });
-      fireEvent.blur(taxInput);
+      const utilInput = screen.getByLabelText('Utilities Today');
+      fireEvent.focus(utilInput);
+      fireEvent.change(utilInput, { target: { value: '400' } });
+      fireEvent.blur(utilInput);
 
       // 2. Navigate to Home -> verify KPIs, Sidebar Left This Month, Budget Sheet card, My Balances card & TopBar Saved badge
       await user.click(within(nav()).getByRole('button', { name: 'Home' }));

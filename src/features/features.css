@@ -4,6 +4,14 @@
   display: flex;
   flex-direction: column;
   gap: 20px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.feature-page > .card,
+.hub-page > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .feature-header {
@@ -212,7 +220,9 @@
 /* Transactions Table */
 .table-wrap {
   width: 100%;
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .tx-table {
@@ -741,6 +751,8 @@
   display: flex;
   flex-direction: column;
   gap: 18px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .hub-tabs-bar {
@@ -917,6 +929,95 @@
   max-width: 320px;
 }
 
+/* v10 Quick Chips & Payday Timeline */
+.quick-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.quick-chip-btn {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background-color: var(--surface-elevated);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.quick-chip-btn:hover,
+.quick-chip-btn.is-active {
+  border-color: var(--primary);
+  background-color: var(--primary-soft);
+  color: var(--primary);
+}
+
+.rec-timeline-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rec-timeline-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rec-timeline-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rec-timeline-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background-color: var(--surface-elevated);
+  font-size: 13px;
+  max-width: 100%;
+}
+
+.rec-timeline-date {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.rec-timeline-name {
+  font-weight: 600;
+}
+
+.rec-sheet-pull-box {
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background-color: var(--surface-elevated);
+  gap: 10px;
+}
+
+.rec-period-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.rec-period-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 960px) {
   .filter-bar {
@@ -928,21 +1029,51 @@
   }
 
   .analytics-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
 @media (max-width: 600px) {
-  .filter-bar {
-    grid-template-columns: 1fr;
-  }
-
-  .feature-cards-grid {
-    grid-template-columns: 1fr;
+  .filter-bar,
+  .feature-kpi-grid,
+  .feature-cards-grid,
+  .recurring-meta-grid,
+  .simple-kpi-grid,
+  .feature-form-grid,
+  .split-row,
+  .custom-field-row,
+  .auth-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .feature-header {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .hub-tabs-bar {
+    width: 100%;
+  }
+
+  .hub-tab-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding: 8px 10px;
+  }
+
+  .search-input-wrap {
+    min-width: 0 !important;
+    width: 100%;
+  }
+
+  .transfer-qr-box,
+  .transfer-actions-col {
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .feature-modal {
+    padding: 16px;
   }
 }

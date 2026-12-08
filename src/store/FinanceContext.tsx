@@ -41,11 +41,22 @@ import {
   createEmptyWorksheet,
   getBudgetSheetOptions,
   promoteSheetFutureValues,
+  resolveBudgetSheetOptionForPeriod,
   resolveIncomeSourceAmount,
 } from '../utils/worksheet';
 import { getMonthKey, getTodayISO } from '../utils/format';
 
 export const DATA_STORAGE_PREFIX = 'verdeledger-data-v2:';
+export const SHOW_PLANNED_STORAGE_KEY = 'verdeledger-show-planned';
+
+function loadShowPlannedFromStorage(): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  try {
+    return window.localStorage.getItem(SHOW_PLANNED_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
 
 export function getUserDataStorageKey(username?: string): string {
   const safe = username?.trim().toLowerCase() || 'default';
@@ -194,7 +205,7 @@ function collectLeafItems(
 function syncSheetDerivedItems(
   data: FinanceState,
   sheet: MonthlyWorksheet
-): { recurring: RecurringItem[]; budgets: Budget[] } {
+): { recurring: RecurringItem[]; budgets: Budget[]; debts: DebtItem[] } {
   const existingRecBySheetId = new Map<string, RecurringItem>();
   for (const r of data.recurring) {
     if (r.sheetItemId) {
@@ -207,9 +218,14 @@ function syncSheetDerivedItems(
   for (const src of sheet.incomeSources) {
     const sheetItemId = `inc:${src.id}`;
     const existing = existingRecBySheetId.get(sheetItemId);
-    const amount = Number(
+    const fullAmount = Number(
       resolveIncomeSourceAmount(src, sheet.earningsGrids).toFixed(2)
     );
+    const periodAmount =
+      existing?.sheetPeriod !== undefined
+        ? resolveBudgetSheetOptionForPeriod(sheet, sheetItemId, existing.sheetPeriod)
+        : null;
+    const amount = periodAmount !== null ? periodAmount : fullAmount;
     const receivedDate = src.receivedDate || existing?.receivedDate;
     const clearingDays =
       src.clearingDays !== undefined ? src.clearingDays : existing?.clearingDays;
@@ -226,6 +242,7 @@ function syncSheetDerivedItems(
     desiredSheetRecs.push({
       id: existing?.id ?? generateId('rec'),
       sheetItemId,
+      sheetPeriod: existing?.sheetPeriod,
       name: src.name.trim() || 'Income Source',
       type: 'income',
       amount,
@@ -250,15 +267,21 @@ function syncSheetDerivedItems(
     const existing = existingRecBySheetId.get(sheetItemId);
     const rawCurrent = Number(item.current) || 0;
     const rawFuture = Number(item.future) || 0;
-    const amount = Number(
+    const fullAmount = Number(
       Math.max(0, rawCurrent > 0 ? rawCurrent : rawFuture).toFixed(2)
     );
+    const periodAmount =
+      existing?.sheetPeriod !== undefined
+        ? resolveBudgetSheetOptionForPeriod(sheet, sheetItemId, existing.sheetPeriod)
+        : null;
+    const amount = periodAmount !== null ? periodAmount : fullAmount;
     const category =
       topParentName.trim() || item.name.trim() || existing?.category || 'Other';
 
     desiredSheetRecs.push({
       id: existing?.id ?? generateId('rec'),
       sheetItemId,
+      sheetPeriod: existing?.sheetPeriod,
       name: item.name.trim() || category,
       type: 'expense',
       amount,
@@ -310,7 +333,99 @@ function syncSheetDerivedItems(
 
   const nextBudgets: Budget[] = [...manualBudgets, ...desiredSheetBudgets];
 
-  return { recurring: nextRecurring, budgets: nextBudgets };
+  // Sync sheet.debts monthly payments <-> state.debts (preserving balance, apr, lender, dueDay)
+  const claimedManualDebtIds = new Set<string>();
+  const existingDebtBySheetId = new Map<string, DebtItem>();
+  for (const d of data.debts) {
+    if (d.sheetItemId) {
+      existingDebtBySheetId.set(d.sheetItemId, d);
+    }
+  }
+
+  const desiredSheetDebts: DebtItem[] = [];
+  for (const { item } of collectLeafItems(sheet.debts)) {
+    const cleanName = item.name.trim();
+    if (!cleanName) continue;
+    const rawCurrent = Number(item.current) || 0;
+    const rawFuture = Number(item.future) || 0;
+    const amount = Number(
+      Math.max(0, rawCurrent > 0 ? rawCurrent : rawFuture).toFixed(2)
+    );
+    const sheetItemId = `debt:${item.id}`;
+
+    let matched = existingDebtBySheetId.get(sheetItemId);
+    if (!matched) {
+      const manualMatch = data.debts.find(
+        (d) =>
+          !d.sheetItemId &&
+          !claimedManualDebtIds.has(d.id) &&
+          d.name.trim().toLowerCase() === cleanName.toLowerCase()
+      );
+      if (manualMatch) {
+        matched = manualMatch;
+        claimedManualDebtIds.add(manualMatch.id);
+      }
+    }
+
+    if (matched) {
+      desiredSheetDebts.push({
+        ...matched,
+        sheetItemId,
+        name: cleanName,
+        minimumPayment: amount,
+      });
+    } else if (amount > 0) {
+      desiredSheetDebts.push({
+        id: generateId('debt'),
+        sheetItemId,
+        name: cleanName,
+        balance: amount,
+        apr: 0,
+        minimumPayment: amount,
+        createdAt: new Date().toISOString(),
+      });
+    }
+  }
+
+  const preservedManualDebts = data.debts.filter(
+    (d) => !d.sheetItemId && !claimedManualDebtIds.has(d.id)
+  );
+  const nextDebts: DebtItem[] = [...preservedManualDebts, ...desiredSheetDebts];
+
+  return { recurring: nextRecurring, budgets: nextBudgets, debts: nextDebts };
+}
+
+function updateDebtLeafInTree(
+  items: SheetLineItem[],
+  targetId: string,
+  updates: Partial<NewDebtInput>
+): { items: SheetLineItem[]; changed: boolean } {
+  let changed = false;
+  const nextItems = items.map((item) => {
+    if (item.children && item.children.length > 0) {
+      const sub = updateDebtLeafInTree(item.children, targetId, updates);
+      if (sub.changed) {
+        changed = true;
+        return { ...item, children: sub.items };
+      }
+      return item;
+    }
+    if (item.id === targetId) {
+      changed = true;
+      const nextPayment =
+        updates.minimumPayment !== undefined
+          ? Math.max(0, Number(updates.minimumPayment) || 0)
+          : item.current;
+      return {
+        ...item,
+        name: updates.name !== undefined ? updates.name : item.name,
+        current: nextPayment,
+        future: nextPayment === 0 && updates.minimumPayment === 0 ? 0 : item.future,
+      };
+    }
+    return item;
+  });
+  return { items: nextItems, changed };
 }
 
 interface InternalStoreState {
@@ -374,7 +489,7 @@ type FinanceAction =
   | { type: 'ADD_DEBT'; payload: DebtItem }
   | {
       type: 'UPDATE_DEBT';
-      payload: { id: string; updates: Partial<NewDebtInput> };
+      payload: { id: string; updates: Partial<NewDebtInput>; monthKey?: string };
     }
   | { type: 'DELETE_DEBT'; payload: string }
   | {
@@ -706,13 +821,56 @@ function financeReducer(
         debts: [action.payload, ...data.debts],
       });
 
-    case 'UPDATE_DEBT':
+    case 'UPDATE_DEBT': {
+      const targetDebt = data.debts.find((d) => d.id === action.payload.id);
+      const nextDebts = data.debts.map((d) =>
+        d.id === action.payload.id ? { ...d, ...action.payload.updates } : d
+      );
+
+      let nextWorksheets = data.worksheets;
+      if (
+        targetDebt?.sheetItemId?.startsWith('debt:') &&
+        (action.payload.updates.minimumPayment !== undefined ||
+          action.payload.updates.name !== undefined) &&
+        data.worksheets
+      ) {
+        const targetLeafId = targetDebt.sheetItemId.slice(5);
+        const preferredMonth = action.payload.monthKey;
+        const candidateKeys = preferredMonth && data.worksheets[preferredMonth]
+          ? [
+              preferredMonth,
+              ...Object.keys(data.worksheets).filter((k) => k !== preferredMonth),
+            ]
+          : Object.keys(data.worksheets);
+
+        for (const mk of candidateKeys) {
+          const sheet = data.worksheets[mk];
+          if (!sheet) continue;
+          const updatedTree = updateDebtLeafInTree(
+            sheet.debts,
+            targetLeafId,
+            action.payload.updates
+          );
+          if (updatedTree.changed) {
+            nextWorksheets = {
+              ...data.worksheets,
+              [mk]: {
+                ...sheet,
+                debts: updatedTree.items,
+                updatedAt: new Date().toISOString(),
+              },
+            };
+            break;
+          }
+        }
+      }
+
       return withData({
         ...data,
-        debts: data.debts.map((d) =>
-          d.id === action.payload.id ? { ...d, ...action.payload.updates } : d
-        ),
+        debts: nextDebts,
+        worksheets: nextWorksheets,
       });
+    }
 
     case 'DELETE_DEBT':
       return withData({
@@ -813,6 +971,7 @@ function financeReducer(
         ...data,
         recurring: synced.recurring,
         budgets: synced.budgets,
+        debts: synced.debts,
         worksheets: {
           ...(data.worksheets ?? {}),
           [action.payload.monthKey]: savedSheet,
@@ -835,6 +994,7 @@ function financeReducer(
         ...data,
         recurring: synced.recurring,
         budgets: synced.budgets,
+        debts: synced.debts,
         worksheets: {
           ...(data.worksheets ?? {}),
           [action.payload.monthKey]: savedSheet,
@@ -854,6 +1014,7 @@ function financeReducer(
         transactions: action.payload.transactions,
         recurring: synced.recurring,
         budgets: synced.budgets,
+        debts: synced.debts,
         worksheets: {
           ...(data.worksheets ?? {}),
           [action.payload.monthKey]: savedSheet,
@@ -924,6 +1085,8 @@ export interface FinanceContextValue {
   lastSavedAt: string | null;
   selectedMonth: string;
   setSelectedMonth: (monthKey: string) => void;
+  showPlanned: boolean;
+  setShowPlanned: (show: boolean) => void;
   currency: string;
   addTransaction: (input: NewTransactionInput) => Transaction;
   updateTransaction: (id: string, updates: Partial<NewTransactionInput>) => void;
@@ -1018,6 +1181,20 @@ export const FinanceProvider: React.FC<{
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getMonthKey());
   const selectedMonthRef = useRef<string>(selectedMonth);
   selectedMonthRef.current = selectedMonth;
+  const [showPlanned, setShowPlannedState] = useState<boolean>(() =>
+    loadShowPlannedFromStorage()
+  );
+
+  const setShowPlanned = useCallback((show: boolean) => {
+    setShowPlannedState(show);
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        window.localStorage.setItem(SHOW_PLANNED_STORAGE_KEY, String(show));
+      } catch {
+        // Ignore storage write errors
+      }
+    }
+  }, []);
 
   const lastRevisionRef = useRef<number>(authDataRevision);
   const latestStateRef = useRef<InternalStoreState>(storeState);
@@ -1459,7 +1636,10 @@ export const FinanceProvider: React.FC<{
 
   const updateDebt = useCallback(
     (id: string, updates: Partial<NewDebtInput>) => {
-      dispatchAndPersist({ type: 'UPDATE_DEBT', payload: { id, updates } });
+      dispatchAndPersist({
+        type: 'UPDATE_DEBT',
+        payload: { id, updates, monthKey: selectedMonthRef.current },
+      });
     },
     [dispatchAndPersist]
   );
@@ -2090,6 +2270,8 @@ export const FinanceProvider: React.FC<{
       lastSavedAt,
       selectedMonth,
       setSelectedMonth,
+      showPlanned,
+      setShowPlanned,
       currency: state.currency,
       addTransaction,
       updateTransaction,
@@ -2140,6 +2322,8 @@ export const FinanceProvider: React.FC<{
       state,
       lastSavedAt,
       selectedMonth,
+      showPlanned,
+      setShowPlanned,
       addTransaction,
       updateTransaction,
       deleteTransaction,

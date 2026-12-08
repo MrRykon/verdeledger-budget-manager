@@ -3,6 +3,7 @@ import { KeyRound, Wallet } from 'lucide-react';
 import type { AlertNavigationTarget } from './components/AlertsPopover';
 import { AuthGate } from './components/AuthGate';
 import { CommandPalette } from './components/CommandPalette';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { QuickAddTransactionModal } from './components/QuickAddTransactionModal';
 import { Sidebar } from './components/Sidebar';
 import { ToastRegion, type ToastItem } from './components/Toast';
@@ -28,6 +29,7 @@ import {
 } from './utils/finance';
 
 const THEME_STORAGE_KEY = 'budget-manager-theme';
+const PRIVACY_STORAGE_KEY = 'verdeledger-privacy-mode';
 
 const TAB_META: Record<ActiveTab, { title: string; subtitle: string }> = {
   dashboard: {
@@ -67,9 +69,20 @@ function getInitialTheme(): 'light' | 'dark' {
   return 'light';
 }
 
+function getInitialPrivacy(): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  try {
+    return window.localStorage.getItem(PRIVACY_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
 interface AppShellProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
+  privacyMode: boolean;
+  onTogglePrivacy: () => void;
   welcomeNotice: string | null;
   onConsumeWelcomeNotice: () => void;
 }
@@ -77,6 +90,8 @@ interface AppShellProps {
 function AppShell({
   theme,
   onToggleTheme,
+  privacyMode,
+  onTogglePrivacy,
   welcomeNotice,
   onConsumeWelcomeNotice,
 }: AppShellProps) {
@@ -186,9 +201,11 @@ function AppShell({
           title={meta.title}
           subtitle={meta.subtitle}
           theme={theme}
+          privacyMode={privacyMode}
           activeUser={activeUser}
           lastSavedAt={combinedLastSavedAt}
           onToggleTheme={onToggleTheme}
+          onTogglePrivacy={onTogglePrivacy}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onQuickAdd={() => setQuickAddOpen(true)}
           onNavigate={handleNavigate}
@@ -234,6 +251,10 @@ function AppShell({
       />
 
       <ToastRegion toasts={toasts} onDismiss={dismissToast} />
+      <MobileBottomNav
+        activeTab={activeTab}
+        onSelectTab={(tab) => handleNavigate(tab)}
+      />
     </div>
   );
 }
@@ -241,9 +262,16 @@ function AppShell({
 interface AppEntryProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
+  privacyMode: boolean;
+  onTogglePrivacy: () => void;
 }
 
-function AppEntry({ theme, onToggleTheme }: AppEntryProps) {
+function AppEntry({
+  theme,
+  onToggleTheme,
+  privacyMode,
+  onTogglePrivacy,
+}: AppEntryProps) {
   const { activeUser, isAuthenticated, importAccountBundle } = useAuth();
   const [pendingHashBundle, setPendingHashBundle] =
     useState<AccountTransferBundle | null>(null);
@@ -380,6 +408,8 @@ function AppEntry({ theme, onToggleTheme }: AppEntryProps) {
       <AppShell
         theme={theme}
         onToggleTheme={onToggleTheme}
+        privacyMode={privacyMode}
+        onTogglePrivacy={onTogglePrivacy}
         welcomeNotice={welcomeNotice}
         onConsumeWelcomeNotice={() => setWelcomeNotice(null)}
       />
@@ -389,6 +419,7 @@ function AppEntry({ theme, onToggleTheme }: AppEntryProps) {
 
 export function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(getInitialTheme);
+  const [privacyMode, setPrivacyMode] = useState<boolean>(getInitialPrivacy);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -399,12 +430,32 @@ export function App() {
     }
   }, [theme]);
 
+  useEffect(() => {
+    if (privacyMode) {
+      document.documentElement.setAttribute('data-privacy', 'true');
+    } else {
+      document.documentElement.removeAttribute('data-privacy');
+    }
+    try {
+      window.localStorage.setItem(PRIVACY_STORAGE_KEY, String(privacyMode));
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [privacyMode]);
+
   const toggleTheme = () =>
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
 
+  const togglePrivacy = () => setPrivacyMode((prev) => !prev);
+
   return (
     <AuthProvider>
-      <AppEntry theme={theme} onToggleTheme={toggleTheme} />
+      <AppEntry
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        privacyMode={privacyMode}
+        onTogglePrivacy={togglePrivacy}
+      />
     </AuthProvider>
   );
 }

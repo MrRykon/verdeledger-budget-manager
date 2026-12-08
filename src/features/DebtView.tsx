@@ -477,6 +477,11 @@ export const DebtView: React.FC = () => {
                             Linked: {linkedAcc.name}
                           </span>
                         )}
+                        {debt.sheetItemId && (
+                          <span className="badge badge-primary">
+                            Synced with Budget Sheet
+                          </span>
+                        )}
                       </div>
                     </div>
 

@@ -117,6 +117,7 @@ export interface DebtItem {
   minimumPayment: number;
   dueDay?: number;
   linkedAccountId?: string;
+  sheetItemId?: string;
   createdAt: string;
 }
 
@@ -243,6 +244,17 @@ export type RecurringFrequency =
   | 'quarterly'
   | 'yearly';
 
+export type SheetPeriodOption =
+  | 'full'
+  | 'period1'
+  | 'period2'
+  | 'week1'
+  | 'week2'
+  | 'week3'
+  | 'week4'
+  | 'half'
+  | 'quarter';
+
 export interface RecurringItem {
   id: string;
   name: string;
@@ -256,6 +268,7 @@ export interface RecurringItem {
   notes?: string;
   lastLoggedDate?: string;
   sheetItemId?: string;
+  sheetPeriod?: SheetPeriodOption;
   depositMethod?: DepositMethod;
   receivedDate?: string;
   clearingDays?: number;
@@ -495,6 +508,7 @@ export interface BudgetSheetEntryOption {
   category: string;
   amount: number;
   plannedAmount?: number;
+  linkedGridId?: string;
   depositMethod?: DepositMethod;
   receivedDate?: string;
   clearingDays?: number;

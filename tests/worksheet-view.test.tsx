@@ -48,15 +48,11 @@ describe('WorksheetView (Budget Sheet — v5)', () => {
     expect(screen.getByText('Auto-sum')).toBeInTheDocument();
     expect(screen.getAllByText('$1,250.00').length).toBeGreaterThan(0);
 
-    // Add a nested sub-sub-item inside Item 1
+    // Show Planned to inspect nested Planned inputs, then add sub-sub-item inside Item 1
+    await user.click(screen.getByRole('button', { name: /show planned/i }));
     await user.click(screen.getByRole('button', { name: 'Break down Item 1' }));
     expect(screen.getByLabelText('Item 1 Planned')).toBeInTheDocument();
-
-    // Taxes Today = 500
-    const taxCur = screen.getByLabelText('Taxes Today');
-    fireEvent.focus(taxCur);
-    fireEvent.change(taxCur, { target: { value: '500' } });
-    fireEvent.blur(taxCur);
+    expect(screen.queryByLabelText('Taxes Today')).not.toBeInTheDocument();
 
     // Add Daily Pay Tracker and link to Income 1
     await user.click(screen.getByRole('button', { name: /add daily pay tracker/i }));
@@ -81,14 +77,16 @@ describe('WorksheetView (Budget Sheet — v5)', () => {
     const sheetKeys = Object.keys(saved?.worksheets ?? {});
     expect(sheetKeys).toHaveLength(1);
     expect(saved?.worksheets?.[sheetKeys[0]].earningsGrids).toHaveLength(1);
-    expect(saved?.worksheets?.[sheetKeys[0]].taxesCurrent).toBe(500);
+    expect(saved?.worksheets?.[sheetKeys[0]].taxesCurrent).toBe(0);
   });
 
-  it('supports Use Planned as Today and Clear Sheet', async () => {
+  it('supports Show Planned, Use Planned as Today and Clear Sheet', async () => {
     const user = userEvent.setup();
     renderWithProviders(<WorksheetView />);
 
     await user.click(screen.getAllByRole('button', { name: /add expense row/i })[0]);
+    expect(screen.queryByLabelText('Expense 1 Planned')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /show planned/i }));
     const expPlanned = screen.getByLabelText('Expense 1 Planned');
     fireEvent.focus(expPlanned);
     fireEvent.change(expPlanned, { target: { value: '777' } });

@@ -170,6 +170,9 @@ export const TransactionsView: React.FC = () => {
 
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | TransactionType>('all');
+  const [sourceFilter, setSourceFilter] = useState<
+    'all' | 'outside' | 'sheet' | 'plaid'
+  >('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [tagFilter, setTagFilter] = useState('all');
   const [monthFilter, setMonthFilter] = useState('all');
@@ -187,6 +190,7 @@ export const TransactionsView: React.FC = () => {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [showModalExtras, setShowModalExtras] = useState(false);
+  const [showSheetLinker, setShowSheetLinker] = useState(false);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [form, setForm] = useState<TransactionFormState>(() =>
     makeInitialForm(null, expenseCategories)
@@ -230,18 +234,33 @@ export const TransactionsView: React.FC = () => {
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [transactions]);
 
-  const filteredTransactions = useMemo(
-    () =>
-      filterAndSortTransactions(transactions, {
-        search,
-        type: typeFilter,
-        category: categoryFilter,
-        tag: tagFilter,
-        monthKey: monthFilter,
-        sortBy,
-      }),
-    [transactions, search, typeFilter, categoryFilter, tagFilter, monthFilter, sortBy]
-  );
+  const filteredTransactions = useMemo(() => {
+    const base = filterAndSortTransactions(transactions, {
+      search,
+      type: typeFilter,
+      category: categoryFilter,
+      tag: tagFilter,
+      monthKey: monthFilter,
+      sortBy,
+    });
+    if (sourceFilter === 'all') return base;
+    if (sourceFilter === 'outside') {
+      return base.filter((tx) => !tx.sheetItemId && tx.source !== 'plaid');
+    }
+    if (sourceFilter === 'sheet') {
+      return base.filter((tx) => Boolean(tx.sheetItemId));
+    }
+    return base.filter((tx) => tx.source === 'plaid');
+  }, [
+    transactions,
+    search,
+    typeFilter,
+    sourceFilter,
+    categoryFilter,
+    tagFilter,
+    monthFilter,
+    sortBy,
+  ]);
 
   const summary = useMemo(() => {
     let income = 0;
@@ -261,6 +280,7 @@ export const TransactionsView: React.FC = () => {
   const hasActiveFilters =
     search.trim() !== '' ||
     typeFilter !== 'all' ||
+    sourceFilter !== 'all' ||
     categoryFilter !== 'all' ||
     tagFilter !== 'all' ||
     monthFilter !== 'all';
@@ -269,6 +289,7 @@ export const TransactionsView: React.FC = () => {
     setEditingTx(null);
     setForm(makeInitialForm(null, expenseCategories));
     setShowModalExtras(false);
+    setShowSheetLinker(false);
     setFormError('');
     setModalOpen(true);
   };
@@ -276,6 +297,7 @@ export const TransactionsView: React.FC = () => {
   const openEditModal = (tx: Transaction) => {
     setEditingTx(tx);
     setForm(makeInitialForm(tx, expenseCategories));
+    setShowSheetLinker(Boolean(tx.sheetItemId));
     setShowModalExtras(
       Boolean(
         tx.notes ||
@@ -602,8 +624,8 @@ export const TransactionsView: React.FC = () => {
         <div className="feature-title-group">
           <h2 className="feature-title">All Entries</h2>
           <p className="feature-subtitle">
-            Write down money coming in and going out so you always know where
-            things stand.
+            Log everyday spending &amp; extra income outside your Budget Sheet
+            (coffee, groceries, side cash) and review your full history.
           </p>
         </div>
 
@@ -974,6 +996,7 @@ export const TransactionsView: React.FC = () => {
                 onClick={() => {
                   setSearch('');
                   setTypeFilter('all');
+                  setSourceFilter('all');
                   setCategoryFilter('all');
                   setTagFilter('all');
                   setMonthFilter('all');
@@ -983,6 +1006,33 @@ export const TransactionsView: React.FC = () => {
               </button>
             )}
           </div>
+        </div>
+
+        <div
+          className="row-actions"
+          role="group"
+          aria-label="Filter by source"
+          style={{ marginTop: 10 }}
+        >
+          {(
+            [
+              ['all', 'All Sources'],
+              ['outside', 'Outside Budget Sheet'],
+              ['sheet', 'From Budget Sheet'],
+              ['plaid', 'Bank Synced'],
+            ] as const
+          ).map(([val, label]) => (
+            <button
+              key={val}
+              type="button"
+              className={`btn btn-sm ${
+                sourceFilter === val ? 'btn-primary' : 'btn-secondary'
+              }`}
+              onClick={() => setSourceFilter(val)}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -1195,35 +1245,99 @@ export const TransactionsView: React.FC = () => {
                 </div>
               </div>
 
+              {form.type === 'expense' && (
+                <div className="form-field form-field-full">
+                  <span className="form-label">Quick everyday chips</span>
+                  <div className="quick-chips-row">
+                    {[
+                      { label: 'Coffee', category: 'Dining' },
+                      { label: 'Groceries', category: 'Groceries' },
+                      { label: 'Lunch / Food', category: 'Dining' },
+                      { label: 'Gas', category: 'Transportation' },
+                      { label: 'Shopping', category: 'Shopping' },
+                    ].map((chip) => {
+                      const matchedCat =
+                        expenseCategories.find(
+                          (c) => c.toLowerCase() === chip.category.toLowerCase()
+                        ) ??
+                        expenseCategories[0] ??
+                        'Other';
+                      return (
+                        <button
+                          key={chip.label}
+                          type="button"
+                          className={`quick-chip-btn ${
+                            form.description === chip.label ? 'is-active' : ''
+                          }`}
+                          onClick={() =>
+                            setForm((prev) => ({
+                              ...prev,
+                              sheetItemId: '',
+                              description: chip.label,
+                              category: matchedCat,
+                            }))
+                          }
+                        >
+                          {chip.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {sheetOptionsForType.length > 0 && (
                 <div className="form-field form-field-full">
-                  <label className="form-label" htmlFor="tx-sheet-item">
-                    From Your Budget Sheet
-                  </label>
-                  <select
-                    id="tx-sheet-item"
-                    className="select"
-                    value={form.sheetItemId}
-                    onChange={(e) => handleSelectBudgetSheetOption(e.target.value)}
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ justifyContent: 'flex-start', paddingLeft: 0 }}
+                    aria-expanded={showSheetLinker}
+                    onClick={() => setShowSheetLinker((v) => !v)}
                   >
-                    <option value="">
-                      {form.type === 'income'
-                        ? 'Outside Budget Sheet (Other Income)'
-                        : 'Outside Budget Sheet (Extra Expense — e.g. Food, Coffee)'}
-                    </option>
-                    {sheetOptionsForType.map((opt) => (
-                      <option key={opt.sheetItemId} value={opt.sheetItemId}>
-                        {opt.label}
-                        {opt.amount > 0
-                          ? ` — ${formatCurrency(opt.amount, currency)}`
-                          : ''}
-                      </option>
-                    ))}
-                  </select>
-                  {form.sheetItemId && (
-                    <span className="field-hint">
-                      Amount filled from your Budget Sheet (editable if different) — linked so Home &amp; Charts never double-count.
-                    </span>
+                    {showSheetLinker ? (
+                      <ChevronUp size={15} />
+                    ) : (
+                      <ChevronDown size={15} />
+                    )}
+                    Link to a Budget Sheet item instead
+                  </button>
+
+                  {showSheetLinker && (
+                    <div style={{ marginTop: 6 }}>
+                      <label className="form-label" htmlFor="tx-sheet-item">
+                        From Your Budget Sheet
+                      </label>
+                      <select
+                        id="tx-sheet-item"
+                        className="select"
+                        value={form.sheetItemId}
+                        onChange={(e) =>
+                          handleSelectBudgetSheetOption(e.target.value)
+                        }
+                      >
+                        <option value="">
+                          {form.type === 'income'
+                            ? 'Outside Budget Sheet (Other Income)'
+                            : 'Outside Budget Sheet (Extra Expense — e.g. Food, Coffee)'}
+                        </option>
+                        {sheetOptionsForType.map((opt) => (
+                          <option key={opt.sheetItemId} value={opt.sheetItemId}>
+                            {opt.label}
+                            {opt.amount > 0
+                              ? ` — ${formatCurrency(opt.amount, currency)}`
+                              : ''}
+                          </option>
+                        ))}
+                      </select>
+                      {form.sheetItemId && (
+                        <span className="field-hint">
+                          Amount filled from your Budget Sheet (editable if
+                          different) — linked so Home &amp; Charts never
+                          double-count.
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
               )}

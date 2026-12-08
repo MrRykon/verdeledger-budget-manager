@@ -138,8 +138,9 @@ describe('v9 Budget Sheet as Master Hub (Except Debts) + Pickers + Plaid Pull', 
         }));
       });
 
-      // Auto-synced recurring & budgets, Debts untouched
-      expect(result.current.debts).toHaveLength(0);
+      // Auto-synced recurring, budgets & debts
+      expect(result.current.debts).toHaveLength(1);
+      expect(result.current.debts[0]).toMatchObject({ name: 'Student Loan', minimumPayment: 300, sheetItemId: 'debt:d1' });
       expect(result.current.recurring.some((r) => r.sheetItemId === 'inc:i1' && r.amount === 4000)).toBe(true);
       expect(result.current.recurring.some((r) => r.sheetItemId === 'exp:e2a' && r.amount === 20)).toBe(true);
       expect(result.current.recurring.some((r) => r.name === 'Manual Gym' && !r.sheetItemId)).toBe(true);
@@ -286,10 +287,11 @@ describe('v9 Budget Sheet as Master Hub (Except Debts) + Pickers + Plaid Pull', 
       expect(screen.getAllByText('$1,650.00').length).toBeGreaterThan(0);
       expect(screen.getByText(/Bank Synced \(Plaid · 1\)/i)).toBeInTheDocument();
 
-      // 1) Quick Add Money In -> choose Main Job from Budget Sheet -> auto-fills $2,000 & clearing timing, zero double-count
+      // 1) Quick Add Money In -> expand optional Budget Sheet link -> choose Main Job -> auto-fills $2,000 & clearing timing, zero double-count
       await user.click(screen.getByRole('button', { name: 'Add Entry' }));
       const qaDialog1 = screen.getByRole('dialog');
       await user.click(within(qaDialog1).getByRole('button', { name: /money in \(income\)/i }));
+      await user.click(within(qaDialog1).getByRole('button', { name: /or link to a budget sheet item/i }));
       await user.selectOptions(within(qaDialog1).getByLabelText(/choose from budget sheet/i), 'inc:inc-main');
 
       expect((within(qaDialog1).getByLabelText(/amount/i) as HTMLInputElement).value).toBe('2000');
@@ -307,11 +309,11 @@ describe('v9 Budget Sheet as Master Hub (Except Debts) + Pickers + Plaid Pull', 
         accountId: 'plaid-chk',
       });
 
-      // 2) Quick Add Money Out -> Outside Budget Sheet Extra Expense ($35 Food) adds on top (1650 + 35 = 1685)
+      // 2) Quick Add Money Out -> defaults to Outside Budget Sheet Extra Expense ($35 Food) adding on top (1650 + 35 = 1685)
       await user.click(screen.getByRole('button', { name: 'Add Entry' }));
       const qaDialog2 = screen.getByRole('dialog');
       await user.click(within(qaDialog2).getByRole('button', { name: /money out \(expense\)/i }));
-      expect(within(qaDialog2).getByLabelText(/choose from budget sheet/i)).toHaveValue('');
+      expect(within(qaDialog2).queryByLabelText(/choose from budget sheet/i)).not.toBeInTheDocument();
       await user.type(within(qaDialog2).getByLabelText(/amount/i), '35');
       await user.type(within(qaDialog2).getByLabelText(/description/i), 'Street Tacos');
       await user.click(within(qaDialog2).getByRole('button', { name: /save entry/i }));
@@ -329,7 +331,8 @@ describe('v9 Budget Sheet as Master Hub (Except Debts) + Pickers + Plaid Pull', 
 
       await user.click(within(nav()).getByRole('button', { name: 'Goals & Debts' }));
       await user.click(screen.getByRole('tab', { name: /^debts$/i }));
-      expect(screen.getByText(/no debts listed/i)).toBeInTheDocument();
+      expect(screen.getByText('Car Note', { selector: 'h3' })).toBeInTheDocument();
+      expect(screen.getByText('Synced with Budget Sheet')).toBeInTheDocument();
     });
 
     it('Money Log TransactionsView modal picks Budget Sheet item and WorksheetView Pull Bank Info into Sheet works', async () => {
@@ -355,6 +358,7 @@ describe('v9 Budget Sheet as Master Hub (Except Debts) + Pickers + Plaid Pull', 
 
       await user.click(screen.getAllByRole('button', { name: /add entry/i })[0]);
       const dialog = screen.getByRole('dialog');
+      await user.click(within(dialog).getByRole('button', { name: /link to a budget sheet item instead/i }));
       await user.selectOptions(within(dialog).getByLabelText('From Your Budget Sheet'), 'exp:e-ws');
       expect((within(dialog).getByLabelText(/amount/i) as HTMLInputElement).value).toBe('75');
       expect((within(dialog).getByLabelText(/what was it for/i) as HTMLInputElement).value).toBe('Internet');

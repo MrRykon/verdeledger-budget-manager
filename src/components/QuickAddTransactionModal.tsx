@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { ChevronDown, ChevronUp, Clock } from 'lucide-react';
+import { ChevronDown, ChevronUp, Clock, Link2 } from 'lucide-react';
 import type {
   DepositMethod,
   FinancialAccount,
@@ -31,6 +31,14 @@ interface QuickAddTransactionModalProps {
   currency?: string;
 }
 
+const EXPENSE_QUICK_CHIPS: ReadonlyArray<{ label: string; category: string }> = [
+  { label: 'Coffee', category: 'Dining' },
+  { label: 'Groceries', category: 'Groceries' },
+  { label: 'Lunch / Food', category: 'Dining' },
+  { label: 'Gas', category: 'Transportation' },
+  { label: 'Shopping', category: 'Shopping' },
+];
+
 export function QuickAddTransactionModal({
   open,
   onClose,
@@ -52,6 +60,7 @@ export function QuickAddTransactionModal({
 
   const [type, setType] = useState<TransactionType>('expense');
   const [selectedSheetItemId, setSelectedSheetItemId] = useState<string>('');
+  const [showSheetLink, setShowSheetLink] = useState(false);
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<string>(
@@ -80,6 +89,7 @@ export function QuickAddTransactionModal({
       const today = getTodayISO();
       setError('');
       setSelectedSheetItemId('');
+      setShowSheetLink(false);
       setDate(today);
       setReceivedDate(today);
       setAvailableDate(
@@ -134,6 +144,12 @@ export function QuickAddTransactionModal({
       setCategory(opt.category || 'Other');
       setAmount(opt.amount > 0 ? String(opt.amount) : '');
     }
+  };
+
+  const handleQuickChip = (chip: { label: string; category: string }) => {
+    setDescription(chip.label);
+    setCategory(chip.category);
+    setSelectedSheetItemId('');
   };
 
   const handleDepositMethodChange = (nextMethod: DepositMethod) => {
@@ -210,6 +226,7 @@ export function QuickAddTransactionModal({
     setNotes('');
     setAccountId('');
     setSelectedSheetItemId('');
+    setShowSheetLink(false);
     setDepositMethod('direct_deposit');
     setClearingDays('0');
     setShowMore(false);
@@ -240,34 +257,25 @@ export function QuickAddTransactionModal({
           </div>
         </div>
 
-        {/* Budget-Sheet-First Picker */}
-        <div>
-          <label className="field-label" htmlFor="qa-sheet-item">
-            Choose from Budget Sheet
-          </label>
-          <select
-            id="qa-sheet-item"
-            className="select"
-            value={selectedSheetItemId}
-            onChange={(e) => handleSheetSelectionChange(e.target.value)}
-          >
-            <option value="">
-              {type === 'income'
-                ? 'Outside Budget Sheet (Other Income)'
-                : 'Outside Budget Sheet (Extra Expense — e.g. Food, Coffee)'}
-            </option>
-            {sheetOptions.map((opt) => (
-              <option key={opt.sheetItemId} value={opt.sheetItemId}>
-                {opt.label} — {formatCurrency(opt.amount, currency)}
-              </option>
-            ))}
-          </select>
-          {selectedSheetItemId && type === 'income' && (
-            <span style={{ fontSize: 12, color: 'var(--primary)', display: 'block', marginTop: 4 }}>
-              Amount filled from your Budget Sheet (editable if different)
+        {type === 'expense' && (
+          <div>
+            <span className="field-label" style={{ marginBottom: 6 }}>
+              Quick pick (everyday spending outside Budget Sheet)
             </span>
-          )}
-        </div>
+            <div className="quick-chips-row">
+              {EXPENSE_QUICK_CHIPS.map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  className="quick-chip"
+                  onClick={() => handleQuickChip(chip)}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="form-row-2">
           <div>
@@ -326,8 +334,8 @@ export function QuickAddTransactionModal({
             type="text"
             placeholder={
               type === 'expense'
-                ? 'e.g., Grocery store, electric bill'
-                : 'e.g., Paycheck, side work'
+                ? 'e.g., Coffee, grocery trip, lunch'
+                : 'e.g., Side work, paycheck, gift'
             }
             className="input"
             value={description}
@@ -384,6 +392,72 @@ export function QuickAddTransactionModal({
             </div>
           )}
         </div>
+
+        {/* Optional Budget Sheet link toggle */}
+        {sheetOptions.length > 0 && (
+          <div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ paddingLeft: 4, paddingRight: 8 }}
+              onClick={() => setShowSheetLink((prev) => !prev)}
+              aria-expanded={showSheetLink}
+            >
+              <Link2 size={14} />
+              <span>
+                {selectedSheetItemId
+                  ? 'Linked to Budget Sheet'
+                  : 'Or link to a Budget Sheet item'}
+              </span>
+              {showSheetLink ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            </button>
+
+            {showSheetLink && (
+              <div
+                style={{
+                  marginTop: 8,
+                  padding: 12,
+                  borderRadius: 'var(--radius-sm)',
+                  backgroundColor: 'var(--surface-elevated)',
+                  border: '1px solid var(--border)',
+                }}
+              >
+                <label className="field-label" htmlFor="qa-sheet-item">
+                  Choose from Budget Sheet
+                </label>
+                <select
+                  id="qa-sheet-item"
+                  className="select"
+                  value={selectedSheetItemId}
+                  onChange={(e) => handleSheetSelectionChange(e.target.value)}
+                >
+                  <option value="">
+                    {type === 'income'
+                      ? 'Outside Budget Sheet (Other Income)'
+                      : 'Outside Budget Sheet (Extra Expense)'}
+                  </option>
+                  {sheetOptions.map((opt) => (
+                    <option key={opt.sheetItemId} value={opt.sheetItemId}>
+                      {opt.label} — {formatCurrency(opt.amount, currency)}
+                    </option>
+                  ))}
+                </select>
+                {selectedSheetItemId && type === 'income' && (
+                  <span
+                    style={{
+                      fontSize: 12,
+                      color: 'var(--primary)',
+                      display: 'block',
+                      marginTop: 4,
+                    }}
+                  >
+                    Amount filled from your Budget Sheet (editable if different)
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {type === 'income' && (
           <div

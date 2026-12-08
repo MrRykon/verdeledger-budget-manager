@@ -3,8 +3,10 @@ import type {
   DailyEarningsGrid,
   EarningsGridTotals,
   MonthlyWorksheet,
+  RecurringFrequency,
   SheetIncomeSource,
   SheetLineItem,
+  SheetPeriodOption,
   TransactionType,
   WorksheetSummary,
 } from '../types/finance';
@@ -519,6 +521,7 @@ export function getBudgetSheetOptions(
         category: 'Salary',
         amount,
         plannedAmount: amount,
+        linkedGridId: src.linkedGridId,
         depositMethod: src.depositMethod,
         receivedDate: src.receivedDate,
         clearingDays: src.clearingDays,
@@ -559,4 +562,272 @@ export function getBudgetSheetOptions(
   }
 
   return options;
+}
+
+function findExpenseLeafById(
+  items: SheetLineItem[],
+  targetId: string
+): SheetLineItem | null {
+  for (const item of items) {
+    if (item.children && item.children.length > 0) {
+      const found = findExpenseLeafById(item.children, targetId);
+      if (found) return found;
+    } else if (item.id === targetId) {
+      return item;
+    }
+  }
+  return null;
+}
+
+export function resolveBudgetSheetOptionForPeriod(
+  sheet: MonthlyWorksheet | undefined,
+  sheetItemId: string,
+  period: SheetPeriodOption = 'full'
+): number | null {
+  if (!sheet || !sheetItemId) return null;
+  const normalized = sheetItemId.replace(/^sheet-/, '');
+
+  if (normalized.startsWith('inc:')) {
+    const srcId = normalized.slice(4);
+    const src = sheet.incomeSources.find((s) => s.id === srcId);
+    if (!src) return null;
+
+    const fullAmount = round2(resolveIncomeSourceAmount(src, sheet.earningsGrids));
+    const linkedGrid = src.linkedGridId
+      ? sheet.earningsGrids.find((g) => g.id === src.linkedGridId)
+      : undefined;
+
+    if (linkedGrid) {
+      const totals = computeEarningsGridTotals(linkedGrid);
+      switch (period) {
+        case 'period1':
+          return round2(totals.period1Total);
+        case 'period2':
+          return round2(totals.period2Total);
+        case 'week1':
+          return round2(totals.weekTotals[0]);
+        case 'week2':
+          return round2(totals.weekTotals[1]);
+        case 'week3':
+          return round2(totals.weekTotals[2]);
+        case 'week4':
+          return round2(totals.weekTotals[3]);
+        case 'half':
+          return round2(totals.grandTotal / 2);
+        case 'quarter':
+          return round2(totals.grandTotal / 4);
+        case 'full':
+        default:
+          return round2(totals.grandTotal);
+      }
+    }
+
+    switch (period) {
+      case 'period1':
+      case 'period2':
+      case 'half':
+        return round2(fullAmount / 2);
+      case 'week1':
+      case 'week2':
+      case 'week3':
+      case 'week4':
+      case 'quarter':
+        return round2(fullAmount / 4);
+      case 'full':
+      default:
+        return fullAmount;
+    }
+  }
+
+  if (normalized.startsWith('exp:')) {
+    const expId = normalized.slice(4);
+    const leaf = findExpenseLeafById(sheet.expenses, expId);
+    if (!leaf) return null;
+    const currentAmt = round2(Math.max(0, safeNum(leaf.current)));
+    const plannedAmt = round2(Math.max(0, safeNum(leaf.future)));
+    const fullAmount = currentAmt > 0 ? currentAmt : plannedAmt;
+
+    switch (period) {
+      case 'period1':
+      case 'period2':
+      case 'half':
+        return round2(fullAmount / 2);
+      case 'week1':
+      case 'week2':
+      case 'week3':
+      case 'week4':
+      case 'quarter':
+        return round2(fullAmount / 4);
+      case 'full':
+      default:
+        return fullAmount;
+    }
+  }
+
+  return null;
+}
+
+export function getSheetPeriodChoices(
+  sheet: MonthlyWorksheet | undefined,
+  sheetItemId: string,
+  frequency: RecurringFrequency
+): Array<{ period: SheetPeriodOption; label: string; amount: number }> {
+  if (!sheet || !sheetItemId) return [];
+  const normalized = sheetItemId.replace(/^sheet-/, '');
+
+  if (normalized.startsWith('inc:')) {
+    const srcId = normalized.slice(4);
+    const src = sheet.incomeSources.find((s) => s.id === srcId);
+    if (!src) return [];
+
+    const linkedGrid = src.linkedGridId
+      ? sheet.earningsGrids.find((g) => g.id === src.linkedGridId)
+      : undefined;
+
+    if (linkedGrid) {
+      const totals = computeEarningsGridTotals(linkedGrid);
+      if (frequency === 'biweekly') {
+        return [
+          {
+            period: 'period1',
+            label: 'Period 1 (Weeks 1–2)',
+            amount: round2(totals.period1Total),
+          },
+          {
+            period: 'period2',
+            label: 'Period 2 (Weeks 3–4)',
+            amount: round2(totals.period2Total),
+          },
+          {
+            period: 'half',
+            label: 'Half of Month (÷ 2)',
+            amount: round2(totals.grandTotal / 2),
+          },
+          {
+            period: 'full',
+            label: 'Full Month',
+            amount: round2(totals.grandTotal),
+          },
+        ];
+      }
+      if (frequency === 'weekly') {
+        return [
+          { period: 'week1', label: 'Week 1', amount: round2(totals.weekTotals[0]) },
+          { period: 'week2', label: 'Week 2', amount: round2(totals.weekTotals[1]) },
+          { period: 'week3', label: 'Week 3', amount: round2(totals.weekTotals[2]) },
+          { period: 'week4', label: 'Week 4', amount: round2(totals.weekTotals[3]) },
+          {
+            period: 'quarter',
+            label: 'Weekly Average (÷ 4)',
+            amount: round2(totals.grandTotal / 4),
+          },
+        ];
+      }
+      return [
+        {
+          period: 'full',
+          label: 'Full Month',
+          amount: round2(totals.grandTotal),
+        },
+        {
+          period: 'period1',
+          label: 'Period 1 (Weeks 1–2)',
+          amount: round2(totals.period1Total),
+        },
+        {
+          period: 'period2',
+          label: 'Period 2 (Weeks 3–4)',
+          amount: round2(totals.period2Total),
+        },
+      ];
+    }
+
+    const fullAmount = round2(resolveIncomeSourceAmount(src, sheet.earningsGrids));
+    if (frequency === 'biweekly') {
+      return [
+        {
+          period: 'half',
+          label: 'Per Paycheck (Half of Month)',
+          amount: round2(fullAmount / 2),
+        },
+        {
+          period: 'full',
+          label: 'Full Budget Sheet Amount',
+          amount: fullAmount,
+        },
+      ];
+    }
+    if (frequency === 'weekly') {
+      return [
+        {
+          period: 'quarter',
+          label: 'Weekly Average (÷ 4)',
+          amount: round2(fullAmount / 4),
+        },
+        {
+          period: 'full',
+          label: 'Full Budget Sheet Amount',
+          amount: fullAmount,
+        },
+      ];
+    }
+    return [
+      {
+        period: 'full',
+        label: 'Full Budget Sheet Amount',
+        amount: fullAmount,
+      },
+      {
+        period: 'half',
+        label: 'Half of Month (÷ 2)',
+        amount: round2(fullAmount / 2),
+      },
+    ];
+  }
+
+  const fullAmount = resolveBudgetSheetOptionForPeriod(sheet, normalized, 'full');
+  if (fullAmount === null) return [];
+
+  if (frequency === 'biweekly') {
+    return [
+      {
+        period: 'half',
+        label: 'Per Paycheck (Half of Month)',
+        amount: round2(fullAmount / 2),
+      },
+      {
+        period: 'full',
+        label: 'Full Budget Sheet Amount',
+        amount: fullAmount,
+      },
+    ];
+  }
+
+  if (frequency === 'weekly') {
+    return [
+      {
+        period: 'quarter',
+        label: 'Weekly Average (÷ 4)',
+        amount: round2(fullAmount / 4),
+      },
+      {
+        period: 'full',
+        label: 'Full Budget Sheet Amount',
+        amount: fullAmount,
+      },
+    ];
+  }
+
+  return [
+    {
+      period: 'full',
+      label: 'Full Budget Sheet Amount',
+      amount: fullAmount,
+    },
+    {
+      period: 'half',
+      label: 'Half of Month (÷ 2)',
+      amount: round2(fullAmount / 2),
+    },
+  ];
 }

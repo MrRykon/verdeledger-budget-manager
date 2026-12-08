@@ -49,14 +49,7 @@ export function CategoryDonutChart({
   let cumulativeOffset = 0;
 
   return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: 'auto minmax(0, 1fr)',
-        gap: 20,
-        alignItems: 'center',
-      }}
-    >
+    <div className="donut-layout">
       <div style={{ position: 'relative', width: size, height: size, margin: '0 auto' }}>
         <svg
           width={size}

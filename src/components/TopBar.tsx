@@ -1,4 +1,4 @@
-import { Check, Menu, Moon, Plus, Sun } from 'lucide-react';
+import { Check, Eye, EyeOff, Menu, Moon, Plus, Sun } from 'lucide-react';
 import type { ActiveTab, UserProfile } from '../types/finance';
 import { AlertsPopover, type AlertNavigationTarget } from './AlertsPopover';
 
@@ -6,9 +6,11 @@ interface TopBarProps {
   title: string;
   subtitle: string;
   theme: 'light' | 'dark';
+  privacyMode: boolean;
   activeUser: UserProfile | null;
   lastSavedAt: string | null;
   onToggleTheme: () => void;
+  onTogglePrivacy: () => void;
   onOpenMobileMenu: () => void;
   onQuickAdd: () => void;
   onNavigate: (tab: ActiveTab, target?: AlertNavigationTarget) => void;
@@ -19,9 +21,11 @@ export function TopBar({
   title,
   subtitle,
   theme,
+  privacyMode,
   activeUser,
   lastSavedAt,
   onToggleTheme,
+  onTogglePrivacy,
   onOpenMobileMenu,
   onQuickAdd,
   onNavigate,
@@ -53,12 +57,12 @@ export function TopBar({
       <div className="topbar-actions">
         {lastSavedAt && (
           <span
-            className="badge badge-success topbar-action-label"
+            className="badge badge-success"
             title={`Auto-saved locally at ${new Date(lastSavedAt).toLocaleTimeString()}`}
             aria-label="Changes saved"
           >
             <Check size={12} />
-            <span>Saved</span>
+            <span className="saved-pill-label">Saved</span>
           </span>
         )}
 
@@ -75,6 +79,17 @@ export function TopBar({
         </button>
 
         <AlertsPopover onNavigate={onNavigate} />
+
+        <button
+          type="button"
+          className="btn btn-secondary btn-icon"
+          onClick={onTogglePrivacy}
+          aria-label={privacyMode ? 'Show amounts' : 'Hide amounts'}
+          title={privacyMode ? 'Show amounts' : 'Hide amounts'}
+          aria-pressed={privacyMode}
+        >
+          {privacyMode ? <EyeOff size={16} /> : <Eye size={16} />}
+        </button>
 
         {activeUser && (
           <button

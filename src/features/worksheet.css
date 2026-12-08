@@ -4,6 +4,14 @@
   display: flex;
   flex-direction: column;
   gap: 20px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ws-page > .card,
+.ws-summary-grid > .card {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .ws-toolbar {
@@ -285,6 +293,30 @@
 
 @media (max-width: 960px) {
   .ws-summary-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .ws-name-cell {
+    min-width: 120px;
+  }
+
+  .ws-num-col {
+    width: auto;
+    min-width: 82px;
+  }
+
+  .ws-actions-col {
+    width: auto;
+  }
+
+  .ws-grid-periods {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ws-period-pill {
+    width: 100%;
+    justify-content: space-between;
   }
 }
