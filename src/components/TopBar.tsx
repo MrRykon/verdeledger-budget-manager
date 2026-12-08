@@ -1,0 +1,115 @@
+import { Check, Menu, Moon, Plus, Sun } from 'lucide-react';
+import type { ActiveTab, UserProfile } from '../types/finance';
+import { AlertsPopover, type AlertNavigationTarget } from './AlertsPopover';
+
+interface TopBarProps {
+  title: string;
+  subtitle: string;
+  theme: 'light' | 'dark';
+  activeUser: UserProfile | null;
+  lastSavedAt: string | null;
+  onToggleTheme: () => void;
+  onOpenMobileMenu: () => void;
+  onQuickAdd: () => void;
+  onNavigate: (tab: ActiveTab, target?: AlertNavigationTarget) => void;
+  onOpenAccount: () => void;
+}
+
+export function TopBar({
+  title,
+  subtitle,
+  theme,
+  activeUser,
+  lastSavedAt,
+  onToggleTheme,
+  onOpenMobileMenu,
+  onQuickAdd,
+  onNavigate,
+  onOpenAccount,
+}: TopBarProps) {
+  const initial = (activeUser?.displayName || activeUser?.username || 'U')
+    .charAt(0)
+    .toUpperCase();
+  const shortName =
+    activeUser?.displayName.split(/\s+/)[0] || activeUser?.username || 'Profile';
+
+  return (
+    <header className="topbar">
+      <div className="topbar-left">
+        <button
+          type="button"
+          className="btn btn-secondary btn-icon mobile-menu-btn"
+          onClick={onOpenMobileMenu}
+          aria-label="Open navigation menu"
+        >
+          <Menu size={18} />
+        </button>
+        <div className="topbar-title-group">
+          <h1 className="topbar-title">{title}</h1>
+          <span className="topbar-subtitle">{subtitle}</span>
+        </div>
+      </div>
+
+      <div className="topbar-actions">
+        {lastSavedAt && (
+          <span
+            className="badge badge-success topbar-action-label"
+            title={`Auto-saved locally at ${new Date(lastSavedAt).toLocaleTimeString()}`}
+            aria-label="Changes saved"
+          >
+            <Check size={12} />
+            <span>Saved</span>
+          </span>
+        )}
+
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          onClick={onQuickAdd}
+          aria-label="Add Entry"
+        >
+          <Plus size={16} />
+          <span>
+            Add <span className="topbar-quick-prefix">Entry</span>
+          </span>
+        </button>
+
+        <AlertsPopover onNavigate={onNavigate} />
+
+        {activeUser && (
+          <button
+            type="button"
+            className="topbar-user-pill"
+            onClick={onOpenAccount}
+            title={`Signed in as ${activeUser.displayName} — open My Profile`}
+            aria-label={`Open profile for ${activeUser.displayName}`}
+          >
+            <span
+              className="user-avatar"
+              style={{
+                backgroundColor: activeUser.avatarColor || 'var(--primary)',
+              }}
+            >
+              {initial}
+            </span>
+            <span className="topbar-action-label">{shortName}</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          className="btn btn-secondary btn-icon"
+          onClick={onToggleTheme}
+          aria-label={
+            theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'
+          }
+          title={
+            theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'
+          }
+        >
+          {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+        </button>
+      </div>
+    </header>
+  );
+}
