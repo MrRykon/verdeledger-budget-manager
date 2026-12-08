@@ -24,6 +24,7 @@ import {
   calculateCashAvailability,
   calculateDailySafeSpend,
   calculateGoalProgress,
+  calculateMonthComparison,
   calculateNetWorth,
   calculateUnifiedCategoryBreakdown,
   calculateUnifiedMonthlyTrends,
@@ -100,6 +101,11 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
   const paycheckInfo = useMemo(
     () => getNextPaycheckAndWarnings(recurring),
     [recurring]
+  );
+
+  const monthComparison = useMemo(
+    () => calculateMonthComparison(state, selectedMonth),
+    [state, selectedMonth]
   );
 
   const trends = useMemo(
@@ -306,6 +312,40 @@ export function Dashboard({ onNavigate, onQuickAdd }: DashboardProps) {
           <div className="kpi-value tabular-nums">
             {formatCurrency(summary.expenses, currency)}
           </div>
+          {monthComparison.hasPreviousData && (
+            <div
+              style={{
+                fontSize: 12,
+                fontWeight: 600,
+                color:
+                  monthComparison.expenseDelta < 0
+                    ? 'var(--success)'
+                    : monthComparison.expenseDelta > 0
+                      ? 'var(--warning)'
+                      : 'var(--text-muted)',
+              }}
+            >
+              {monthComparison.expenseDelta < 0 ? (
+                <>
+                  &darr;{' '}
+                  <span className="tabular-nums">
+                    {formatCurrency(Math.abs(monthComparison.expenseDelta), currency)}
+                  </span>{' '}
+                  less than {formatMonthLabel(monthComparison.previousMonthKey)}
+                </>
+              ) : monthComparison.expenseDelta > 0 ? (
+                <>
+                  &uarr;{' '}
+                  <span className="tabular-nums">
+                    {formatCurrency(monthComparison.expenseDelta, currency)}
+                  </span>{' '}
+                  more than {formatMonthLabel(monthComparison.previousMonthKey)}
+                </>
+              ) : (
+                `Same as ${formatMonthLabel(monthComparison.previousMonthKey)}`
+              )}
+            </div>
+          )}
           <div className="kpi-meta">
             <span>{expenseSubtitle}</span>
           </div>

@@ -460,6 +460,35 @@ export const WorksheetView: React.FC = () => {
     setCollapsedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
+  const expenseParentIds = useMemo(() => {
+    const ids: string[] = [];
+    const walk = (items: SheetLineItem[]) => {
+      for (const item of items) {
+        if (item.children && item.children.length > 0) {
+          ids.push(item.id);
+          walk(item.children);
+        }
+      }
+    };
+    walk(sheet.expenses);
+    return ids;
+  }, [sheet.expenses]);
+
+  const allExpensesCollapsed =
+    expenseParentIds.length > 0 &&
+    expenseParentIds.every((id) => Boolean(collapsedIds[id]));
+
+  const handleToggleAllExpenses = () => {
+    const nextVal = !allExpensesCollapsed;
+    setCollapsedIds((prev) => {
+      const updated = { ...prev };
+      for (const id of expenseParentIds) {
+        updated[id] = nextVal;
+      }
+      return updated;
+    });
+  };
+
   const renderLineItemRows = (
     section: 'expenses' | 'debts',
     items: SheetLineItem[],
@@ -1143,14 +1172,25 @@ export const WorksheetView: React.FC = () => {
               that add up automatically.
             </span>
           </div>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={() => addTopLevelRow('expenses')}
-          >
-            <Plus size={14} />
-            Add Expense Row
-          </button>
+          <div className="row-actions">
+            {expenseParentIds.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleToggleAllExpenses}
+              >
+                {allExpensesCollapsed ? 'Expand All' : 'Collapse All'}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => addTopLevelRow('expenses')}
+            >
+              <Plus size={14} />
+              Add Expense Row
+            </button>
+          </div>
         </div>
 
         <div className="table-wrap">

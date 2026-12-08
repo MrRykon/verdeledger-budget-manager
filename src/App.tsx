@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { KeyRound, Wallet } from 'lucide-react';
 import type { AlertNavigationTarget } from './components/AlertsPopover';
 import { AuthGate } from './components/AuthGate';
@@ -14,7 +14,9 @@ import { GoalsHub, type GoalsHubSubTab } from './features/GoalsHub';
 import { MoneyLogHub, type MoneyLogSubTab } from './features/MoneyLogHub';
 import { WorksheetView } from './features/WorksheetView';
 import { Dashboard } from './pages/Dashboard';
+import { extractCloudPairFromHash } from './services/cloudSync';
 import { AuthProvider, useAuth } from './store/AuthContext';
+import { CloudSyncProvider, useCloudSync } from './store/CloudSyncContext';
 import { FinanceProvider, useFinance } from './store/FinanceContext';
 import type { ActiveTab, NewTransactionInput } from './types/finance';
 import {
@@ -54,7 +56,7 @@ const TAB_META: Record<ActiveTab, { title: string; subtitle: string }> = {
   },
   account: {
     title: 'My Profile',
-    subtitle: 'Your personal details, cross-device login, categories & backups',
+    subtitle: 'Live Cloud Sync, personal details, categories & backups',
   },
 };
 
@@ -96,6 +98,7 @@ function AppShell({
   onConsumeWelcomeNotice,
 }: AppShellProps) {
   const { activeUser, lastSavedAt: authLastSavedAt } = useAuth();
+  const { lastPullNotice, clearPullNotice } = useCloudSync();
   const {
     state,
     accounts,
@@ -127,22 +130,28 @@ function AppShell({
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
   }, []);
 
-  const pushToast = (
-    message: string,
-    tone: ToastItem['tone'] = 'success'
-  ) => {
-    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setToasts((prev) => [...prev, { id, message, tone }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3500);
-  };
+  const pushToast = useCallback(
+    (message: string, tone: ToastItem['tone'] = 'success') => {
+      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [...prev, { id, message, tone }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 3500);
+    },
+    []
+  );
 
   useEffect(() => {
     if (!welcomeNotice) return;
     pushToast(welcomeNotice, 'success');
     onConsumeWelcomeNotice();
-  }, [welcomeNotice, onConsumeWelcomeNotice]);
+  }, [welcomeNotice, onConsumeWelcomeNotice, pushToast]);
+
+  useEffect(() => {
+    if (!lastPullNotice) return;
+    pushToast(lastPullNotice, 'success');
+    clearPullNotice();
+  }, [lastPullNotice, clearPullNotice, pushToast]);
 
   const dismissToast = (id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -259,31 +268,43 @@ function AppShell({
   );
 }
 
-interface AppEntryProps {
+interface AppContentProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   privacyMode: boolean;
   onTogglePrivacy: () => void;
 }
 
-function AppEntry({
+function AppContent({
   theme,
   onToggleTheme,
   privacyMode,
   onTogglePrivacy,
-}: AppEntryProps) {
+}: AppContentProps) {
   const { activeUser, isAuthenticated, importAccountBundle } = useAuth();
+  const { connectFromPairInput } = useCloudSync();
+
   const [pendingHashBundle, setPendingHashBundle] =
     useState<AccountTransferBundle | null>(null);
+  const [pendingCloudPairCode, setPendingCloudPairCode] = useState<string | null>(
+    null
+  );
   const [hashPin, setHashPin] = useState('');
   const [hashError, setHashError] = useState('');
+  const [hashBusy, setHashBusy] = useState(false);
   const [welcomeNotice, setWelcomeNotice] = useState<string | null>(null);
 
-  useEffect(() => {
-    const code = extractTransferCodeFromHash(window.location.hash);
-    if (!code) return;
+  const consumeWelcome = useCallback(() => setWelcomeNotice(null), []);
 
-    // Immediately clean transfer payload from URL bar
+  useEffect(() => {
+    const cloudCode = extractCloudPairFromHash(window.location.hash);
+    const transferCode = cloudCode
+      ? null
+      : extractTransferCodeFromHash(window.location.hash);
+
+    if (!cloudCode && !transferCode) return;
+
+    // Immediately clean sensitive code/token from the URL bar
     window.history.replaceState(
       null,
       '',
@@ -292,47 +313,88 @@ function AppEntry({
 
     let cancelled = false;
     void (async () => {
-      const decoded = await decodeAccountTransferCode(code);
-      if (cancelled) return;
-      if (!decoded.ok) {
-        setHashError(decoded.error);
+      if (cloudCode) {
+        setHashBusy(true);
+        const res = await connectFromPairInput(cloudCode);
+        if (cancelled) return;
+        setHashBusy(false);
+        if (res.ok) {
+          setWelcomeNotice(
+            `Connected Live Cloud Sync for @${res.username}`
+          );
+        } else if (res.requiresPin) {
+          setPendingCloudPairCode(cloudCode);
+          setHashPin('');
+          setHashError('');
+        } else {
+          setHashError(res.error);
+        }
         return;
       }
 
-      const imported = importAccountBundle(decoded.bundle);
-      if (imported.ok) {
-        setWelcomeNotice(
-          `Loaded @${imported.profile.username} from another device`
-        );
-      } else if (imported.requiresPin) {
-        setPendingHashBundle(decoded.bundle);
-        setHashPin('');
-        setHashError('');
-      } else {
-        setHashError(imported.error);
+      if (transferCode) {
+        const decoded = await decodeAccountTransferCode(transferCode);
+        if (cancelled) return;
+        if (!decoded.ok) {
+          setHashError(decoded.error);
+          return;
+        }
+
+        const imported = importAccountBundle(decoded.bundle);
+        if (imported.ok) {
+          setWelcomeNotice(
+            `Loaded @${imported.profile.username} from another device`
+          );
+        } else if (imported.requiresPin) {
+          setPendingHashBundle(decoded.bundle);
+          setHashPin('');
+          setHashError('');
+        } else {
+          setHashError(imported.error);
+        }
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [importAccountBundle]);
+  }, [connectFromPairInput, importAccountBundle]);
 
-  const handleUnlockHashBundle = (e: FormEvent) => {
+  const handleUnlockHash = async (e: FormEvent) => {
     e.preventDefault();
-    if (!pendingHashBundle) return;
     setHashError('');
-    const res = importAccountBundle(pendingHashBundle, hashPin);
-    if (res.ok) {
-      setWelcomeNotice(`Loaded @${res.profile.username} from another device`);
-      setPendingHashBundle(null);
-      setHashPin('');
-    } else {
-      setHashError(res.error);
+
+    if (pendingCloudPairCode) {
+      setHashBusy(true);
+      const res = await connectFromPairInput(pendingCloudPairCode, hashPin);
+      setHashBusy(false);
+      if (res.ok) {
+        setWelcomeNotice(`Connected Live Cloud Sync for @${res.username}`);
+        setPendingCloudPairCode(null);
+        setHashPin('');
+      } else {
+        setHashError(res.error);
+      }
+      return;
+    }
+
+    if (pendingHashBundle) {
+      const res = importAccountBundle(pendingHashBundle, hashPin);
+      if (res.ok) {
+        setWelcomeNotice(`Loaded @${res.profile.username} from another device`);
+        setPendingHashBundle(null);
+        setHashPin('');
+      } else {
+        setHashError(res.error);
+      }
     }
   };
 
-  if (pendingHashBundle) {
+  if (pendingCloudPairCode || pendingHashBundle) {
+    const titleLabel = pendingHashBundle
+      ? `Enter the PIN for @${pendingHashBundle.profile.username} (${pendingHashBundle.profile.displayName}) to open your budget on this device.`
+      : 'Enter your Account PIN to connect Live Cloud Sync on this device.';
+
     return (
       <div className="auth-gate">
         <div className="auth-gate-card">
@@ -345,13 +407,12 @@ function AppEntry({
                 Unlock Your Account
               </h1>
               <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-                Enter the PIN for @{pendingHashBundle.profile.username} (
-                {pendingHashBundle.profile.displayName}) to open your budget on this device.
+                {titleLabel}
               </p>
             </div>
           </div>
 
-          <form className="form-grid" onSubmit={handleUnlockHashBundle}>
+          <form className="form-grid" onSubmit={handleUnlockHash}>
             <div>
               <label className="field-label" htmlFor="hash-unlock-pin">
                 Account PIN
@@ -376,15 +437,21 @@ function AppEntry({
                 type="button"
                 className="btn btn-secondary"
                 onClick={() => {
+                  setPendingCloudPairCode(null);
                   setPendingHashBundle(null);
                   setHashError('');
                 }}
               >
                 Cancel
               </button>
-              <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={hashBusy}
+                style={{ flex: 1 }}
+              >
                 <KeyRound size={16} />
-                <span>Unlock &amp; Log In</span>
+                <span>{hashBusy ? 'Unlocking...' : 'Unlock & Log In'}</span>
               </button>
             </div>
           </form>
@@ -404,16 +471,14 @@ function AppEntry({
   }
 
   return (
-    <FinanceProvider username={activeUser.username}>
-      <AppShell
-        theme={theme}
-        onToggleTheme={onToggleTheme}
-        privacyMode={privacyMode}
-        onTogglePrivacy={onTogglePrivacy}
-        welcomeNotice={welcomeNotice}
-        onConsumeWelcomeNotice={() => setWelcomeNotice(null)}
-      />
-    </FinanceProvider>
+    <AppShell
+      theme={theme}
+      onToggleTheme={onToggleTheme}
+      privacyMode={privacyMode}
+      onTogglePrivacy={onTogglePrivacy}
+      welcomeNotice={welcomeNotice}
+      onConsumeWelcomeNotice={consumeWelcome}
+    />
   );
 }
 
@@ -450,12 +515,16 @@ export function App() {
 
   return (
     <AuthProvider>
-      <AppEntry
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        privacyMode={privacyMode}
-        onTogglePrivacy={togglePrivacy}
-      />
+      <FinanceProvider>
+        <CloudSyncProvider>
+          <AppContent
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            privacyMode={privacyMode}
+            onTogglePrivacy={togglePrivacy}
+          />
+        </CloudSyncProvider>
+      </FinanceProvider>
     </AuthProvider>
   );
 }

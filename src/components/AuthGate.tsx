@@ -2,6 +2,7 @@ import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   ChevronDown,
   ChevronUp,
+  Cloud,
   KeyRound,
   Lock,
   LogIn,
@@ -13,6 +14,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { normalizeUsername, useAuth } from '../store/AuthContext';
+import { useCloudSync } from '../store/CloudSyncContext';
 import {
   decodeAccountTransferCode,
   type AccountTransferBundle,
@@ -33,6 +35,8 @@ export function AuthGate({
   initialNotice = '',
 }: AuthGateProps) {
   const { profiles, createProfile, signIn, importAccountBundle } = useAuth();
+  const { connectWithToken, connectFromPairInput } = useCloudSync();
+
   const [mode, setMode] = useState<'create' | 'signin'>(
     profiles.length > 0 ? 'signin' : 'create'
   );
@@ -54,7 +58,16 @@ export function AuthGate({
   const [loginPin, setLoginPin] = useState('');
   const [loginInfo, setLoginInfo] = useState('');
 
-  // Cross-device transfer state (Sync Code / Phone Link / Account JSON File)
+  // Live Cloud Sync login state
+  const [cloudInput, setCloudInput] = useState('');
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudError, setCloudError] = useState('');
+  const [pendingCloudInput, setPendingCloudInput] = useState<string | null>(
+    null
+  );
+  const [cloudPin, setCloudPin] = useState('');
+
+  // One-time Cross-device transfer state (Sync Code / Phone Link / Account JSON File)
   const [transferInput, setTransferInput] = useState('');
   const [transferBusy, setTransferBusy] = useState(false);
   const [transferError, setTransferError] = useState('');
@@ -127,7 +140,7 @@ export function AuthGate({
     const existsLocally = profiles.some((p) => p.username === normalized);
     if (!existsLocally) {
       setLoginInfo(
-        `We couldn't find "@${normalized}" on this device yet. Your budget stays private on the device where you made it — use "Log In from Your PC / Another Device" below to bring your account here.`
+        `We couldn't find "@${normalized}" on this device yet. Your budget stays private on the device where you made it — use "Log In with Live Cloud Sync" or "Log In from Your PC / Another Device" below to bring your account here.`
       );
       return;
     }
@@ -136,6 +149,50 @@ export function AuthGate({
     if (!res.ok) {
       setError(res.error);
     }
+  };
+
+  const runCloudLogin = async (raw: string, enteredPin?: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      setCloudError(
+        'Paste your GitHub Sync Token or Pairing Link (VLC1:... / #cloudpair=...).'
+      );
+      return;
+    }
+    setCloudError('');
+    setCloudBusy(true);
+    try {
+      const isPairPayload =
+        trimmed.startsWith('VLC1:') ||
+        trimmed.includes('#cloudpair=') ||
+        trimmed.includes('cloudpair=');
+      const res = isPairPayload
+        ? await connectFromPairInput(trimmed, enteredPin)
+        : await connectWithToken(trimmed, enteredPin);
+
+      if (!res.ok) {
+        if (res.requiresPin) {
+          setPendingCloudInput(trimmed);
+          setCloudPin('');
+          setCloudError(enteredPin ? res.error : '');
+        } else {
+          setCloudError(res.error);
+        }
+      }
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleCloudSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    await runCloudLogin(cloudInput);
+  };
+
+  const handleUnlockCloud = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!pendingCloudInput) return;
+    await runCloudLogin(pendingCloudInput, cloudPin);
   };
 
   const processTransferPayload = async (rawPayload: string) => {
@@ -232,6 +289,7 @@ export function AuthGate({
               setMode('signin');
               setError('');
               setLoginInfo('');
+              setCloudError('');
               setTransferError('');
             }}
           >
@@ -247,6 +305,7 @@ export function AuthGate({
               setSelectedUsername(null);
               setError('');
               setLoginInfo('');
+              setCloudError('');
               setTransferError('');
             }}
           >
@@ -362,7 +421,7 @@ export function AuthGate({
                     Log In to Your Account
                   </h2>
                   <p style={{ fontSize: 14, color: 'var(--text-muted)', marginTop: 2 }}>
-                    Enter your username, or load your account directly from your PC below.
+                    Enter your username, or connect with Live Cloud Sync from your PC below.
                   </p>
                 </div>
               )}
@@ -407,7 +466,99 @@ export function AuthGate({
               {error && <p className="form-error">{error}</p>}
             </form>
 
-            {/* Cross-device PC-to-Phone / Backup Login */}
+            {/* Live Two-Way Cloud Sync Login (PC <-> Phone) */}
+            <div className="auth-transfer-box">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Cloud
+                  size={17}
+                  style={{ color: 'var(--primary)', flexShrink: 0 }}
+                />
+                <strong style={{ fontSize: 14 }}>
+                  Log In with Live Cloud Sync (PC &harr; Phone)
+                </strong>
+              </div>
+              <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                Paste your GitHub Sync Token or Pairing Link from <strong>My Profile</strong> on your PC to load your account and keep both devices synced automatically.
+              </p>
+
+              {pendingCloudInput ? (
+                <form className="form-grid" onSubmit={handleUnlockCloud}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      fontSize: 13,
+                      fontWeight: 600,
+                    }}
+                  >
+                    <KeyRound size={15} style={{ color: 'var(--primary)' }} />
+                    <span>Enter your Account PIN to finish connecting</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input
+                      id="auth-cloud-unlock-pin"
+                      type="password"
+                      inputMode="numeric"
+                      className="input"
+                      placeholder="4-8 digit PIN"
+                      value={cloudPin}
+                      onChange={(e) => setCloudPin(e.target.value)}
+                      autoFocus
+                      required
+                    />
+                    <button
+                      type="submit"
+                      className="btn btn-primary"
+                      disabled={cloudBusy}
+                    >
+                      {cloudBusy ? 'Unlocking...' : 'Unlock & Connect'}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ justifySelf: 'start' }}
+                    onClick={() => {
+                      setPendingCloudInput(null);
+                      setCloudError('');
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </form>
+              ) : (
+                <form className="form-grid" onSubmit={handleCloudSubmit}>
+                  <div>
+                    <label className="field-label" htmlFor="auth-cloud-input">
+                      GitHub Sync Token or Pairing Link (VLC1:...)
+                    </label>
+                    <input
+                      id="auth-cloud-input"
+                      type="password"
+                      className="input"
+                      placeholder="Paste token (ghp_...) or VLC1:... pairing link"
+                      value={cloudInput}
+                      onChange={(e) => setCloudInput(e.target.value)}
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={cloudBusy}
+                  >
+                    <Cloud size={15} />
+                    <span>
+                      {cloudBusy ? 'Connecting...' : 'Connect & Log In'}
+                    </span>
+                  </button>
+                </form>
+              )}
+
+              {cloudError && <p className="form-error">{cloudError}</p>}
+            </div>
+
+            {/* One-Time Transfer (No Token): Sync Code VL1: / File .json */}
             <div className="auth-transfer-box">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Smartphone
@@ -415,11 +566,11 @@ export function AuthGate({
                   style={{ color: 'var(--primary)', flexShrink: 0 }}
                 />
                 <strong style={{ fontSize: 14 }}>
-                  Log In from Your PC / Another Device
+                  Log In from Your PC / Another Device (One-Time)
                 </strong>
               </div>
               <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-                On your PC, open <strong>My Profile</strong> to scan your Phone QR Code, or paste your Sync Code / Login Link or upload an Account File here.
+                Paste a one-time Sync Code (<code>VL1:...</code>), Phone Login Link, or upload an Account File (<code>.json</code>).
               </p>
 
               {pendingTransferBundle ? (
@@ -467,64 +618,62 @@ export function AuthGate({
                   </button>
                 </form>
               ) : (
-                <>
-                  <form className="form-grid" onSubmit={handleTransferSubmit}>
-                    <div>
-                      <label
-                        className="field-label"
-                        htmlFor="auth-transfer-input"
-                      >
-                        Sync Code (VL1:...) or Phone Login Link
-                      </label>
-                      <input
-                        id="auth-transfer-input"
-                        type="text"
-                        className="input"
-                        placeholder="Paste VL1:... code or https://...#transfer=..."
-                        value={transferInput}
-                        onChange={(e) => setTransferInput(e.target.value)}
-                      />
-                    </div>
-                    <div
-                      style={{
-                        display: 'flex',
-                        gap: 8,
-                        flexWrap: 'wrap',
-                      }}
+                <form className="form-grid" onSubmit={handleTransferSubmit}>
+                  <div>
+                    <label
+                      className="field-label"
+                      htmlFor="auth-transfer-input"
                     >
-                      <button
-                        type="submit"
-                        className="btn btn-primary"
-                        disabled={transferBusy}
-                        style={{ flex: 1 }}
-                      >
-                        <span>
-                          {transferBusy
-                            ? 'Loading Account...'
-                            : 'Log In & Load My Data'}
-                        </span>
-                      </button>
+                      Sync Code (VL1:...) or Phone Login Link
+                    </label>
+                    <input
+                      id="auth-transfer-input"
+                      type="text"
+                      className="input"
+                      placeholder="Paste VL1:... code or https://...#transfer=..."
+                      value={transferInput}
+                      onChange={(e) => setTransferInput(e.target.value)}
+                    />
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      gap: 8,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <button
+                      type="submit"
+                      className="btn btn-primary"
+                      disabled={transferBusy}
+                      style={{ flex: 1 }}
+                    >
+                      <span>
+                        {transferBusy
+                          ? 'Loading Account...'
+                          : 'Log In & Load My Data'}
+                      </span>
+                    </button>
 
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        disabled={transferBusy}
-                        onClick={() => fileInputRef.current?.click()}
-                      >
-                        <Upload size={15} />
-                        <span>Upload Account File (.json)</span>
-                      </button>
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept=".json,application/json"
-                        className="sr-only"
-                        onChange={handleTransferFileChange}
-                        aria-label="Upload Account File"
-                      />
-                    </div>
-                  </form>
-                </>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={transferBusy}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      <Upload size={15} />
+                      <span>Upload Account File (.json)</span>
+                    </button>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      className="sr-only"
+                      onChange={handleTransferFileChange}
+                      aria-label="Upload Account File"
+                    />
+                  </div>
+                </form>
               )}
 
               {transferError && <p className="form-error">{transferError}</p>}
@@ -681,7 +830,7 @@ export function AuthGate({
         )}
 
         <p style={{ fontSize: 12, color: 'var(--text-muted)', textAlign: 'center' }}>
-          Everything stays private on your device. Use My Profile anytime to move your account to your phone.
+          Everything stays private on your device. Turn on Live Cloud Sync in My Profile anytime to auto-sync PC &amp; Phone.
         </p>
       </div>
     </div>

@@ -33,7 +33,12 @@ import type {
   UnifiedMonthSummary,
   UserProfile,
 } from '../types/finance';
-import { formatCurrency, formatMonthLabel, getMonthKey, getTodayISO } from './format';
+import {
+  formatCurrency,
+  formatMonthLabel,
+  getMonthKey,
+  getTodayISO,
+} from './format';
 import { resolveIncomeSourceAmount } from './worksheet';
 
 export const EXPENSE_CATEGORIES = [
@@ -1913,5 +1918,52 @@ export function getNextPaycheckAndWarnings(
     daysUntilAvailable,
     billsBeforePaycheck,
     billsBeforePaycheckTotal,
+  };
+}
+
+function getPreviousMonthKey(monthKey: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey.trim());
+  if (!match) return monthKey;
+  const year = Number(match[1]);
+  const monthIdx = Number(match[2]) - 1;
+  const prev = new Date(year, monthIdx - 1, 1);
+  return `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function calculateMonthComparison(
+  state: FinanceState,
+  monthKey: string
+): {
+  previousMonthKey: string;
+  currentExpenses: number;
+  previousExpenses: number;
+  expenseDelta: number;
+  currentIncome: number;
+  previousIncome: number;
+  incomeDelta: number;
+  hasPreviousData: boolean;
+} {
+  const previousMonthKey = getPreviousMonthKey(monthKey);
+  const currentSummary = calculateUnifiedMonthSummary(state, monthKey);
+  const prevSummary = calculateUnifiedMonthSummary(state, previousMonthKey);
+
+  const hasPreviousData =
+    prevSummary.income > 0 ||
+    prevSummary.expenses > 0 ||
+    prevSummary.transactionCount > 0;
+
+  return {
+    previousMonthKey,
+    currentExpenses: currentSummary.expenses,
+    previousExpenses: prevSummary.expenses,
+    expenseDelta: Number(
+      (currentSummary.expenses - prevSummary.expenses).toFixed(2)
+    ),
+    currentIncome: currentSummary.income,
+    previousIncome: prevSummary.income,
+    incomeDelta: Number(
+      (currentSummary.income - prevSummary.income).toFixed(2)
+    ),
+    hasPreviousData,
   };
 }

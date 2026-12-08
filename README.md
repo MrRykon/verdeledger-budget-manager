@@ -1,11 +1,15 @@
 # VerdeLedger — Personal Finance & Budget Manager
 
+[![Open Live Website](https://img.shields.io/badge/Live%20Website-Open%20VerdeLedger-059669?style=for-the-badge)](https://mrrykon.github.io/verdeledger-budget-manager/)
+
+> **Live Website:** [https://mrrykon.github.io/verdeledger-budget-manager/](https://mrrykon.github.io/verdeledger-budget-manager/)
+
 A clean, private, browser-based personal finance app centered around a **Budget-Sheet-first workflow**:
 
-- **Budget Sheet (Master Hub)**: Enter your monthly income, bills, subscriptions, and 4-week Daily Pay Trackers once — automatically updating **Home**, **Money Log options**, **Monthly Limits**, **Regular Bills**, and **Charts** (while **Debts** stay completely independent).
-- **Money Log (`+ Add Entry`)**: Pick an income source or bill straight from your Budget Sheet (auto-filling amounts and check clearing timing with zero double-counting) or log extra everyday expenses (like food or coffee) outside the sheet.
-- **Paycheck Clearing Dates**: Track **Check Received Date** vs. **Money Available Date** with Direct Deposit, Paper Check, Mobile Check, and ACH hold-day defaults.
-- **Cross-Device PC-to-Phone Login**: Move your local account and all numbers to your phone or another browser via scannable QR Code, Phone Login Link (`#transfer=`), Sync Code (`VL1:`), or Account File (`.json`), with optional PIN protection.
+- **Budget Sheet (Master Hub)**: Enter your monthly income, bills, subscriptions, debt payments, and 4-week Daily Pay Trackers once — automatically updating **Home**, **Money Log options**, **Monthly Limits**, **Regular Bills**, **Debts**, and **Charts**.
+- **Live Cloud Sync (PC ↔ Phone)**: Connect a free private GitHub Gist token in **My Profile** (and scan the pairing QR code on your phone) for automatic two-way background sync between your PC and phone — or use One-Time Transfer (`VL1:` / `.json`) with zero tokens.
+- **Money Log (`+ Add Entry`)**: Fast everyday logging for spending and income outside the Budget Sheet (with 1-tap quick chips and Undo Delete) or linked directly to Budget Sheet items with zero double-counting.
+- **Paycheck Clearing Dates**: Track **Check Received Date** vs. **Money Available Date** with Direct Deposit, Paper Check, Mobile Check, and ACH hold-day defaults, plus **Daily Safe Spend** on Home.
 - **Optional Bank Sync (Plaid)**: Connect banks via the local Node/Express backend to sync balances, match bank transactions to your Budget Sheet, and pull bank totals into your sheet.
 
 All personal data starts blank with **zero demo data** and auto-saves locally per user profile in `localStorage`.

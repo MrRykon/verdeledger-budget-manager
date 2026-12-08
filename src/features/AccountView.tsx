@@ -4,11 +4,14 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Cloud,
+  CloudOff,
   Copy,
   Download,
   Link2,
   LogOut,
   Plus,
+  RefreshCw,
   Save,
   Shield,
   Smartphone,
@@ -18,7 +21,13 @@ import {
   User,
 } from 'lucide-react';
 import { AuthContext } from '../store/AuthContext';
+import { CloudSyncContext } from '../store/CloudSyncContext';
 import { useFinance } from '../store/FinanceContext';
+import {
+  GITHUB_TOKEN_CREATE_URL,
+  buildCloudPairUrl,
+  encodeCloudPairCode,
+} from '../services/cloudSync';
 import type {
   FilingStatus,
   PayFrequency,
@@ -39,6 +48,7 @@ const CURRENCY_OPTIONS = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY', 'CHF'];
 
 export const AccountView: React.FC = () => {
   const auth = useContext(AuthContext);
+  const cloud = useContext(CloudSyncContext);
   const activeUser = auth?.activeUser ?? null;
 
   const {
@@ -114,7 +124,58 @@ export const AccountView: React.FC = () => {
   const [qrError, setQrError] = useState(false);
   const [transferCopiedLabel, setTransferCopiedLabel] = useState('');
 
+  const [cloudTokenInput, setCloudTokenInput] = useState('');
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudPairUrl, setCloudPairUrl] = useState('');
+  const [cloudPairCode, setCloudPairCode] = useState('');
+  const [cloudQrUrl, setCloudQrUrl] = useState('');
+  const [showOneTimeTransfer, setShowOneTimeTransfer] = useState(true);
+
   const backupInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const cfg = cloud?.config;
+    if (!cloud?.isConnected || !cfg || !activeUser) {
+      setCloudPairCode('');
+      setCloudPairUrl('');
+      setCloudQrUrl('');
+      return;
+    }
+    let cancelled = false;
+    const code = encodeCloudPairCode(cfg.token, cfg.gistId, activeUser.username);
+    const url = buildCloudPairUrl(code);
+    setCloudPairCode(code);
+    setCloudPairUrl(url);
+
+    QRCode.toDataURL(url, { width: 184, margin: 2 })
+      .then((dataUrl) => {
+        if (!cancelled) setCloudQrUrl(dataUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setCloudQrUrl('');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [cloud?.isConnected, cloud?.config, activeUser]);
+
+  const handleConnectCloudSync = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cloud) return;
+    setCloudBusy(true);
+    const res = await cloud.connectWithToken(cloudTokenInput);
+    setCloudBusy(false);
+    if (!res.ok) {
+      setFeedback({ kind: 'error', text: res.error });
+      return;
+    }
+    setCloudTokenInput('');
+    setFeedback({
+      kind: 'notice',
+      text: `Live Cloud Sync is active for @${res.username}. Changes now auto-sync across your devices.`,
+    });
+  };
 
   useEffect(() => {
     if (!activeUser) {
@@ -448,87 +509,264 @@ export const AccountView: React.FC = () => {
         </div>
       )}
 
+      {activeUser && cloud && (
+        <div className="card transfer-card">
+          <div className="section-heading" style={{ marginBottom: 4 }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <Cloud size={18} />
+              Live Cloud Sync (PC ↔ Phone Auto-Sync)
+            </span>
+            {cloud.isConnected ? (
+              <span className="badge badge-success">Live Auto-Sync Active</span>
+            ) : (
+              <span className="badge badge-neutral">Optional</span>
+            )}
+          </div>
+
+          {!cloud.isConnected ? (
+            <>
+              <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                Automatically keep your Budget Sheet, Money Log, and Balances
+                synced live between your PC and phone using a free private
+                GitHub Gist vault. Your token stays only on your own devices.
+              </p>
+              <form
+                onSubmit={(e) => void handleConnectCloudSync(e)}
+                style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+              >
+                <div className="row-actions">
+                  <a
+                    href={GITHUB_TOKEN_CREATE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-secondary"
+                  >
+                    1. Get Free GitHub Sync Token
+                  </a>
+                </div>
+                <div className="form-field">
+                  <label className="form-label" htmlFor="cloud-sync-token">
+                    GitHub Sync Token (gist permission)
+                  </label>
+                  <div className="row-actions">
+                    <input
+                      id="cloud-sync-token"
+                      type="password"
+                      className="input"
+                      style={{ flex: 1, minWidth: 200 }}
+                      placeholder="Paste your GitHub token (ghp_... or github_pat_...)"
+                      value={cloudTokenInput}
+                      onChange={(e) => setCloudTokenInput(e.target.value)}
+                    />
+                    <button
+                      type="submit"
+                      className="btn btn-primary"
+                      disabled={cloudBusy || !cloudTokenInput.trim()}
+                    >
+                      <Cloud size={15} />
+                      {cloudBusy ? 'Connecting...' : '2. Turn On Live Cloud Sync'}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </>
+          ) : (
+            <>
+              <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                Changes save automatically to your private cloud vault and pull
+                live onto your other devices.
+                {cloud.lastSyncedAt
+                  ? ` Last synced: ${new Date(cloud.lastSyncedAt).toLocaleString()}.`
+                  : ''}
+              </p>
+
+              {cloud.syncError && (
+                <div className="form-error">{cloud.syncError}</div>
+              )}
+
+              <div className="row-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={cloud.syncStatus === 'syncing'}
+                  onClick={() => void cloud.syncNow('auto')}
+                >
+                  <RefreshCw size={14} />
+                  {cloud.syncStatus === 'syncing' ? 'Syncing...' : 'Sync Now'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => {
+                    cloud.disconnectCloudSync();
+                    setFeedback({
+                      kind: 'notice',
+                      text: 'Live Cloud Sync disconnected. Your local data remains saved.',
+                    });
+                  }}
+                >
+                  <CloudOff size={14} />
+                  Disconnect Cloud Sync
+                </button>
+              </div>
+
+              <div className="transfer-grid" style={{ marginTop: 6 }}>
+                <div className="transfer-qr-box">
+                  {cloudQrUrl ? (
+                    <>
+                      <img
+                        src={cloudQrUrl}
+                        alt={`QR code to pair your phone with Live Cloud Sync for @${activeUser.username}`}
+                        className="transfer-qr-img"
+                      />
+                      <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                        Scan to auto-pair phone
+                      </span>
+                    </>
+                  ) : (
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                      Generating pairing QR...
+                    </span>
+                  )}
+                </div>
+
+                <div className="transfer-actions-col">
+                  <strong style={{ fontSize: 14 }}>Pair Your Phone</strong>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={!cloudPairUrl}
+                    onClick={() =>
+                      void copyTransferText(cloudPairUrl, 'Phone Auto-Sync Link')
+                    }
+                  >
+                    <Link2 size={16} />
+                    Copy Phone Auto-Sync Link
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={!cloudPairCode}
+                    onClick={() =>
+                      void copyTransferText(cloudPairCode, 'Pairing Code')
+                    }
+                  >
+                    <Copy size={16} />
+                    Copy Pairing Code
+                  </button>
+                  <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    Private pairing link — only scan or open on your own devices.
+                  </p>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
       {activeUser && (
         <div className="card transfer-card">
           <div className="section-heading" style={{ marginBottom: 4 }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <Smartphone size={18} />
-              Log In on Your Phone / Another Device
+              One-Time Transfer (No Token) — Log In on Your Phone / Another Device
             </span>
-            {transferCopiedLabel && (
-              <span className="badge badge-success">Copied!</span>
-            )}
-          </div>
-          <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-            Your data stays private on this device. Use any option below to open
-            this exact account and all your numbers on your phone.
-          </p>
-
-          <div className="transfer-grid">
-            <div className="transfer-qr-box">
-              {qrTooLarge ? (
-                <div className="transfer-qr-fallback">
-                  Your account has lots of entries, so the QR code is too large
-                  to scan. Use <strong>Copy Phone Login Link</strong>,{' '}
-                  <strong>Copy Sync Code</strong>, or{' '}
-                  <strong>Download Account File (.json)</strong> instead.
-                </div>
-              ) : qrError ? (
-                <div className="transfer-qr-fallback">
-                  Could not render the QR image here. Use{' '}
-                  <strong>Copy Phone Login Link</strong>,{' '}
-                  <strong>Copy Sync Code</strong>, or{' '}
-                  <strong>Download Account File (.json)</strong> instead.
-                </div>
-              ) : qrDataUrl ? (
-                <>
-                  <img
-                    src={qrDataUrl}
-                    alt={`QR code to log into @${activeUser.username} on your phone`}
-                    className="transfer-qr-img"
-                  />
-                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                    Scan with your phone camera
-                  </span>
-                </>
-              ) : (
-                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                  Generating QR code...
-                </span>
+            <div className="row-actions">
+              {transferCopiedLabel && (
+                <span className="badge badge-success">Copied!</span>
               )}
-            </div>
-
-            <div className="transfer-actions-col">
               <button
                 type="button"
-                className="btn btn-primary"
-                disabled={!transferUrl}
-                onClick={() =>
-                  void copyTransferText(transferUrl, 'Phone Login Link')
-                }
+                className="btn btn-ghost btn-sm"
+                aria-expanded={showOneTimeTransfer}
+                onClick={() => setShowOneTimeTransfer((v) => !v)}
               >
-                <Link2 size={16} />
-                Copy Phone Login Link
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={!syncCode}
-                onClick={() => void copyTransferText(syncCode, 'Sync Code')}
-              >
-                <Copy size={16} />
-                Copy Sync Code
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={handleDownloadAccountFile}
-              >
-                <Download size={16} />
-                Download Account File (.json)
+                {showOneTimeTransfer ? (
+                  <>
+                    Hide <ChevronUp size={14} />
+                  </>
+                ) : (
+                  <>
+                    Show <ChevronDown size={14} />
+                  </>
+                )}
               </button>
             </div>
           </div>
+          {showOneTimeTransfer && (
+            <>
+              <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                Your data stays private on this device. Use any option below to open
+                this exact account and all your numbers on your phone.
+              </p>
+
+              <div className="transfer-grid">
+                <div className="transfer-qr-box">
+                  {qrTooLarge ? (
+                    <div className="transfer-qr-fallback">
+                      Your account has lots of entries, so the QR code is too large
+                      to scan. Use <strong>Copy Phone Login Link</strong>,{' '}
+                      <strong>Copy Sync Code</strong>, or{' '}
+                      <strong>Download Account File (.json)</strong> instead.
+                    </div>
+                  ) : qrError ? (
+                    <div className="transfer-qr-fallback">
+                      Could not render the QR image here. Use{' '}
+                      <strong>Copy Phone Login Link</strong>,{' '}
+                      <strong>Copy Sync Code</strong>, or{' '}
+                      <strong>Download Account File (.json)</strong> instead.
+                    </div>
+                  ) : qrDataUrl ? (
+                    <>
+                      <img
+                        src={qrDataUrl}
+                        alt={`QR code to log into @${activeUser.username} on your phone`}
+                        className="transfer-qr-img"
+                      />
+                      <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                        Scan with your phone camera
+                      </span>
+                    </>
+                  ) : (
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                      Generating QR code...
+                    </span>
+                  )}
+                </div>
+
+                <div className="transfer-actions-col">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={!transferUrl}
+                    onClick={() =>
+                      void copyTransferText(transferUrl, 'Phone Login Link')
+                    }
+                  >
+                    <Link2 size={16} />
+                    Copy Phone Login Link
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={!syncCode}
+                    onClick={() => void copyTransferText(syncCode, 'Sync Code')}
+                  >
+                    <Copy size={16} />
+                    Copy Sync Code
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={handleDownloadAccountFile}
+                  >
+                    <Download size={16} />
+                    Download Account File (.json)
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
         </div>
       )}
 

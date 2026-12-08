@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -200,8 +200,49 @@ export const TransactionsView: React.FC = () => {
     kind: 'notice' | 'error';
     text: string;
   } | null>(null);
+  const [pendingUndoTx, setPendingUndoTx] = useState<Transaction | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current !== null) {
+        window.clearTimeout(undoTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleDeleteWithUndo = (tx: Transaction) => {
+    deleteTransaction(tx.id);
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+    }
+    setPendingUndoTx(tx);
+    setFeedback({
+      kind: 'notice',
+      text: `Removed "${tx.description}".`,
+    });
+    undoTimerRef.current = window.setTimeout(() => {
+      undoTimerRef.current = null;
+      setPendingUndoTx(null);
+    }, 5000);
+  };
+
+  const handleUndoDelete = () => {
+    if (!pendingUndoTx) return;
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    const { id: _id, createdAt: _createdAt, ...input } = pendingUndoTx;
+    addTransaction(input);
+    setFeedback({
+      kind: 'notice',
+      text: `Restored "${pendingUndoTx.description}".`,
+    });
+    setPendingUndoTx(null);
+  };
 
   const availableMonths = useMemo(() => {
     const set = new Set<string>();
@@ -651,8 +692,24 @@ export const TransactionsView: React.FC = () => {
         <div
           className={feedback.kind === 'error' ? 'form-error' : 'form-notice'}
           role="status"
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+          }}
         >
-          {feedback.text}
+          <span>{feedback.text}</span>
+          {pendingUndoTx && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={handleUndoDelete}
+            >
+              Undo
+            </button>
+          )}
         </div>
       )}
 
@@ -1172,13 +1229,7 @@ export const TransactionsView: React.FC = () => {
                             type="button"
                             className="btn btn-ghost btn-sm"
                             aria-label={`Delete ${tx.description}`}
-                            onClick={() => {
-                              deleteTransaction(tx.id);
-                              setFeedback({
-                                kind: 'notice',
-                                text: `Removed "${tx.description}".`,
-                              });
-                            }}
+                            onClick={() => handleDeleteWithUndo(tx)}
                           >
                             <Trash2 size={14} />
                             Delete

@@ -1,4 +1,16 @@
-import { Check, Eye, EyeOff, Menu, Moon, Plus, Sun } from 'lucide-react';
+import {
+  Check,
+  Cloud,
+  CloudOff,
+  Eye,
+  EyeOff,
+  Menu,
+  Moon,
+  Plus,
+  RefreshCw,
+  Sun,
+} from 'lucide-react';
+import { useCloudSync } from '../store/CloudSyncContext';
 import type { ActiveTab, UserProfile } from '../types/finance';
 import { AlertsPopover, type AlertNavigationTarget } from './AlertsPopover';
 
@@ -31,11 +43,39 @@ export function TopBar({
   onNavigate,
   onOpenAccount,
 }: TopBarProps) {
+  const { isConnected, syncStatus, syncError, lastSyncedAt, syncNow } =
+    useCloudSync();
+
   const initial = (activeUser?.displayName || activeUser?.username || 'U')
     .charAt(0)
     .toUpperCase();
   const shortName =
     activeUser?.displayName.split(/\s+/)[0] || activeUser?.username || 'Profile';
+
+  const cloudBadgeTone =
+    syncStatus === 'error'
+      ? 'badge-danger'
+      : syncStatus === 'offline'
+        ? 'badge-warning'
+        : syncStatus === 'syncing'
+          ? 'badge-primary'
+          : 'badge-success';
+
+  const cloudLabel =
+    syncStatus === 'syncing'
+      ? 'Syncing…'
+      : syncStatus === 'offline'
+        ? 'Offline'
+        : syncStatus === 'error'
+          ? 'Retry'
+          : 'Synced';
+
+  const cloudTitle =
+    syncStatus === 'error'
+      ? `Cloud Sync error: ${syncError || 'Click to retry'}`
+      : lastSyncedAt
+        ? `Cloud Sync active (last synced ${new Date(lastSyncedAt).toLocaleTimeString()}) — click to sync now`
+        : 'Click to sync with cloud now';
 
   return (
     <header className="topbar">
@@ -55,15 +95,35 @@ export function TopBar({
       </div>
 
       <div className="topbar-actions">
-        {lastSavedAt && (
-          <span
-            className="badge badge-success"
-            title={`Auto-saved locally at ${new Date(lastSavedAt).toLocaleTimeString()}`}
-            aria-label="Changes saved"
+        {isConnected ? (
+          <button
+            type="button"
+            className={`badge ${cloudBadgeTone}`}
+            style={{ border: 'none', cursor: 'pointer' }}
+            onClick={() => void syncNow('auto')}
+            title={cloudTitle}
+            aria-label={`Cloud Sync: ${cloudLabel}`}
           >
-            <Check size={12} />
-            <span className="saved-pill-label">Saved</span>
-          </span>
+            {syncStatus === 'offline' ? (
+              <CloudOff size={12} />
+            ) : syncStatus === 'syncing' ? (
+              <RefreshCw size={12} />
+            ) : (
+              <Cloud size={12} />
+            )}
+            <span className="saved-pill-label">{cloudLabel}</span>
+          </button>
+        ) : (
+          lastSavedAt && (
+            <span
+              className="badge badge-success"
+              title={`Auto-saved locally at ${new Date(lastSavedAt).toLocaleTimeString()}`}
+              aria-label="Changes saved"
+            >
+              <Check size={12} />
+              <span className="saved-pill-label">Saved</span>
+            </span>
+          )
         )}
 
         <button

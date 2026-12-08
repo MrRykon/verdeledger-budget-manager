@@ -91,7 +91,8 @@ export interface AuthContextValue {
   updateProfile: (updates: ProfileUpdateInput) => AuthActionResult;
   importAccountBundle: (
     bundle: AccountTransferBundle,
-    pin?: string
+    pin?: string,
+    options?: { skipPinCheck?: boolean }
   ) => AuthActionResult & { requiresPin?: boolean };
   deleteProfile: (username: string) => void;
   verifyPin: (username: string, pin: string) => boolean;
@@ -424,7 +425,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const importAccountBundle = useCallback(
     (
       bundle: AccountTransferBundle,
-      pin?: string
+      pin?: string,
+      options?: { skipPinCheck?: boolean }
     ): AuthActionResult & { requiresPin?: boolean } => {
       const normalized = normalizeUsername(bundle.profile?.username ?? '');
       const displayName = (bundle.profile?.displayName ?? '').trim();
@@ -435,7 +437,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         };
       }
 
-      if (bundle.profile.pinHash) {
+      const bypassPin =
+        Boolean(options?.skipPinCheck) &&
+        activeUsernameRef.current === normalized;
+
+      if (bundle.profile.pinHash && !bypassPin) {
         if (!pin || !pin.trim()) {
           return {
             ok: false,
